@@ -416,14 +416,93 @@ def preprocess(md):
     return "\n".join(_fin)
 
 
+# 化学式正体化。LaTeX 数学模式把字母一律排成斜体变量，
+# 但中学化学规范要求元素符号与化学式用正体（只有物理量、状态用斜体）。
+# HClO 在数学模式里就是三个斜体 H/C/l/O 连写，看着像变量相乘。
+# 所以这里用元素符号表做完整切分：能切成元素符号的才当化学式，避免误伤数学符号。
+_ELEM = set("""H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn
+Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn
+Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os
+Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No
+Lr Rf Db Sg Bh Hs Mt Ds Rg Cn Nh Fl Mc Lv Ts Og R""".split())  # R 是取代基占位符
+
+
+def _is_chem(s):
+    """判断一个 token 能否被完整切分为化学式（元素符号+下标+括号+电荷）。"""
+    i, n = 0, len(s)
+    while i < n and s[i].isdigit(): # 前导系数，如 2H2O
+        i += 1
+    if i >= n:
+        return False
+    got = 0
+    charged = False
+    has_sub = False
+    while i < n:
+        c = s[i]
+        if not c.isupper():
+            return False
+        two = s[i:i + 2]
+        if len(two) == 2 and two[1].islower() and two in _ELEM:
+            i += 2
+        elif c in _ELEM:
+            i += 1
+        else:
+            return False
+        got += 1
+        while i < n: # 元素后面的附属部分
+            d = s[i]
+            if d.isdigit():
+                has_sub = True
+                i += 1
+            elif d in "()[]·'′ ":
+                i += 1
+            elif d == "_":
+                i += 1
+                while i < n and s[i].isdigit():
+                    i += 1
+            elif d == "^":
+                charged = True
+                i += 1
+                if i < n and s[i] == "{":
+                    while i < n and s[i] != "}":
+                        i += 1
+                    i += 1
+                else:
+                    while i < n and s[i] in "+-0123456789":
+                        i += 1
+            else:
+                break
+    return got >= 2 or charged or has_sub
+
+
+def _chem_fix(raw):
+    """把化学式改成正体：ce{...} 显式转换，纯化学式自动识别。"""
+    if "\\" not in raw and "$" not in raw:
+        t = raw.strip()
+        if t and _is_chem(t):
+            return "\\mathrm{%s}" % t
+        return raw
+    import re as _re
+    # 显式写法优先：ce{HClO} -> mathrm{HClO}
+    out = _re.sub(r"\\ce\s*\{([^{}]*)\}", lambda m: "\\mathrm{%s}" % m.group(1).strip(), raw)
+    if out != raw:
+        return out
+    return raw
+
+
 def _math(body, block=False):
     """LaTeX → Typst数学。走 mitex（Rust/WASM，完整 LaTeX），失败退纯文本。"""
-    raw = body
+    raw = _chem_fix(body)
     if "`" in raw:
         WARNINGS.append("公式里有反引号，mitex的 raw字符串会提前终止，已改为纯文本：%s" % raw.strip()[:40])
         return _math_fallback(raw)
     if block:
         return "#mimath(`%s`)" % raw
+    # 行内叠分式告警：\frac 里再套 / 或 \frac，分母会被缩到很小
+    if "\\frac" in raw and (raw.count("\\frac") > 1 or "/" in raw):
+        WARNINGS.append(
+            "行内公式里有嵌套分式，分母会被缩到正文的 70%% 出头，打印出来看不清：%s "
+            "。改用 $$...$$ 围成行间公式就恢复了。" % raw.strip()[:50])
     return "#mi(`\\textstyle %s`)" % raw
 
 def _math_fallback(raw):
@@ -486,6 +565,42 @@ def _trim(inlines):
                 a[-1] = {"t": "Str", "c": st}
         break
     return a
+
+
+def _side_render(rd, inner, n, cols=None):
+    """并排容器：按 ### 标题切成列。
+    pandoc 的嵌套 fenced div 不可靠（实测内层 Div 被忽略），
+    所以用标题做分列隔断符。
+    """
+    chunks = []
+    cur = []
+    for b in (inner or []):
+        if isinstance(b, dict) and b.get("t") == "Header":
+            if cur:
+                chunks.append(cur)
+            cur = [{"t": "Para", "c": [{"t": "Strong", "c": (b.get("c") or [None, None, []])[2]}]}]
+        else:
+            cur.append(b)
+    if cur:
+        chunks.append(cur)
+    if len(chunks) < 2:
+        WARNINGS.append(
+            "::: side2/side3 需要至少两个 ### 小标题来切成列；"
+            "当前只有 %d 块，已按普通段落输出。" % len(chunks))
+        sub = R()
+        sub.render(inner)
+        rd.o.append("#block(above: 6pt, below: 6pt)[\n%s\n]\n\n" % sub.out().strip())
+        return
+    parts = []
+    for ch in chunks[:6]:
+        sub = R()
+        sub.render(ch)
+        parts.append("[\n%s\n]" % sub.out().strip())
+    if not cols:
+        cols = ", ".join(["1fr"] * min(n, len(parts)))
+    else:
+        cols = ", ".join(cols[:max(2, len(parts))])
+    rd.o.append("#grid(columns: (%s), gutter: 14pt,\n%s\n)\n\n" % (cols, ",\n".join(parts)))
 
 
 class R:
@@ -712,12 +827,16 @@ class R:
         lines = ["#table(", "  columns: (%s)," % ", ".join(["1fr"] * ncol)]
         if aligns:
             lines.append("  align: (%s)," % ", ".join(aligns))
-        cells = []
-        for r in header + body:
-            for cc in r:
-                cells.append("[%s]" % cc)
-        if cells:
-            lines.append("  " + ", ".join(cells) + ",")
+        # 表头必须用 table.header() 声明，否则 Typst 不知道这是表头，
+        # 表格跨页时第 2 页只有裸行、没有表头，读者对不上列。
+        hcells = ["[%s]" % cc for r in header for cc in r]
+        bcells = ["[%s]" % cc for r in body for cc in r]
+        if hcells and len(hcells) % ncol == 0:
+            lines.append("  table.header(%s)," % ", ".join(hcells))
+        elif hcells:
+            bcells = hcells + bcells
+        if bcells:
+            lines.append("  " + ", ".join(bcells) + ",")
         lines.append(")")
         self.o.append("\n".join(lines) + "\n\n")
 
@@ -2065,6 +2184,8 @@ class R:
         sub.render(inner)
         return sub.out().strip()
 
+
+
     def _div(self, attr, inner):
         cls = classes_of(attr)
         kvs = {}
@@ -2077,7 +2198,8 @@ class R:
 
         # 空组件：有 ::: xxx 但没有内容，几乎肯定是忘写数据行
         _EMPTY_OK = ("pagebreak", "toc", "no-break", "nobreak",
-                     "fx", "effect", "noise", "wave", "draw", "typst")
+                     "fx", "effect", "noise", "wave", "draw", "typst",
+ "keeptable", "keep-table", "table-keep", "tbl-keep")
         # 头部带同行文字的组件（::: capsule 标题 / ::: qrcode 网址）不算空块
         _has_head = bool(self._head_text(cls, kvs, skip=1))
         if (name and name not in _EMPTY_OK and not _has_head and not any(
@@ -2118,7 +2240,11 @@ class R:
                     "再写 ```typ 包住代码，再空一行，最后单独一行 :::" % (name, name))
                 self.o.append(chr(10))
             else:
-                self.o.append(_src.strip() + chr(10) + chr(10))
+                # draw 块外面必须包一层 block 给足上下间距。
+                # 原因：theme2 里有 #set block(spacing: 0pt) 全局清零，
+                # 裸插的 canvas/grid 会紧贴上一段正文，汉字下缘直接顶到图形上沿。
+                self.o.append("#block(above: 9pt, below: 9pt)[" + chr(10)
+                              + _src.strip() + chr(10) + "]" + chr(10) + chr(10))
                 # block font: ::: font-Cinzel ... :::
         elif name.startswith("font-") or name.startswith("f-"):
             _fam = name.split("-", 1)[1].replace("_", " ")
@@ -2225,10 +2351,46 @@ class R:
                 self.o.append(sub.out().strip() + "\n\n")
         elif name == "fontspec":
             self.o.append(self._fontspec(inner, cls, kvs) + "\n\n")
-        elif name in ("no-break", "nobreak"):
+        elif name in ("side2", "side3", "cols2", "cols3", "lr",
+                      "side21", "side12", "side31", "side13"):
+            # 预设列宽：side21=宽左窄右，side12=窄左宽右，适合文字+图/批注
+            _R = {"side2": ["1fr", "1fr"], "cols2": ["1fr", "1fr"], "lr": ["1fr", "1fr"],
+                  "side3": ["1fr", "1fr", "1fr"], "cols3": ["1fr", "1fr", "1fr"],
+                  "side21": ["2fr", "1fr"], "side12": ["1fr", "2fr"],
+                  "side31": ["3fr", "1fr"], "side13": ["1fr", "3fr"]}.get(name)
+            _side_render(self, inner, len(_R) if _R else 2, _R)
+        elif name in ("twocol", "twocolumn", "flow2"):
+            # 正文双栏流（报纸式，不靠 ### 切分）
+            _sub = R()
+            _sub.render(inner)
+            self.o.append("#block(above: 8pt, below: 8pt)[\n#columns(2)[\n%s\n]\n]\n\n" % _sub.out().strip())
+        elif name in ("no-break", "nobreak", "keeptable", "keep-table", "table-keep", "tbl-keep"):
+            # keeptable 只适合能放进一页的表格。超长表格整表不拆时，
+            # Typst 会把放不下的行压成文字重叠（实测 40 行时 p1 底部 3 行叠在一起），
+            # 比正常跨页难读得多。所以这里数行数报警。
+            # nobreak / keeptable 都有风险，统一检查
+            _nr = 0
+            if True:
+                for _b in (inner or []):
+                    if isinstance(_b, dict) and _b.get("t") == "Table":
+                        _c = _b.get("c") or []
+                        try:
+                            _nr += len(_c[3][1])
+                            for _bd in _c[4]:
+                                _nr += len(_bd[3])
+                        except Exception:
+                            pass
+                if _nr > 24:
+                    WARNINGS.append(
+                        "::: keeptable 里是 %d 行表格，超过一页能放的行数（A4 约 26 行）。"
+                        "整表不可拆分时放不下的行会被压成文字重叠，比跨页更难读。"
+                        "建议去掉 keeptable 让它正常跨页（表头会自动重复），或拆成两张表。" % _nr)
             sub = R()
             sub.render(inner)
-            self.o.append("#block(breakable: false)[\n%s\n]\n\n" % sub.out().strip())
+            # 外层 block 的 spacing 被全局 #set block(spacing:0pt) 清零，且会吃掉内层表格自带的 above/below。
+            # 实测：包 keeptable 后表格底到下一段只剩 2.7pt，不包时 13.7pt，差值 11pt 正好是 table 的 below。
+            # 所以必须显式补回边距。
+            self.o.append("#block(above: 8pt, below: 11pt, breakable: false)[\n%s\n]\n\n" % sub.out().strip())
         else:
             # 未知组件名：记警告 + 明确标注，不再静默丢格式
             WARNINGS.append("未知组件 ::: %s —— 已按普通段落渲染，格式丢失。可用组件见 list_pdf_themes" % name)
@@ -2576,6 +2738,16 @@ class R:
         ob = ", ".join("(%s, %s, %s)" % (q(p), w, h) for p, w, h in obs)
         return "#wrap([%s], obstacles: (%s,))" % (body, ob)
 
+    _WRAP_POS = ("left-top", "right-top", "left-bottom", "right-bottom")
+
+    def _looks_like_wrap_head(self, parts):
+        """首段必须是合法位置名，才认这行是 wrapimg 的头部。
+        避免正文首行恰好带 | 时被误吞。"""
+        if not parts:
+            return False
+        head = self._text(parts[0]).strip().lower()
+        return head in self._WRAP_POS
+
     def _wrapimg(self, blocks, cls, kvs=None):
         """文字环绕图片。首行写 位置|宽|高|图片路径，其余行为正文。"""
         kvs = kvs or {}
@@ -2587,11 +2759,16 @@ class R:
                 continue
             if not got_head:
                 parts = self._split_pipe(payload)
-                if len(parts) >= 4:
+                # ★ 图片路径是可选的：len>=1 就认这行是头部。
+                #   之前写 >=4，导致不传图片时整行被当成正文原样输出、组件彻底失效。
+                #   现在 1 段=只有位置，2 段=位置|宽，3 段=位置|宽|高，4 段=再加路径。
+                if len(parts) >= 1 and self._looks_like_wrap_head(parts):
                     pos = self._text(parts[0]).strip().lower() or "left-top"
-                    w = self._text(parts[1]).strip() or "42mm"
-                    h = self._text(parts[2]).strip() or "34mm"
-                    src = self._text(parts[3]).strip()
+                    w = self._text(parts[1]).strip() if len(parts) > 1 else "42mm"
+                    h = self._text(parts[2]).strip() if len(parts) > 2 else "34mm"
+                    w = w or "42mm"
+                    h = h or "34mm"
+                    src = self._text(parts[3]).strip() if len(parts) > 3 else ""
                     got_head = True
                     if pos not in ("left-top", "right-top", "left-bottom", "right-bottom"):
                         WARNINGS.append(
@@ -2620,7 +2797,12 @@ class R:
         if not body:
             WARNINGS.append("wrapimg 里没有正文，只有图片")
             return ""
-        opts = "pos: %s, w: %s, h: %s" % (q(pos), w, h)
+        # 不要改 w：w 是图片实际渲染尺寸，减它会让图变小、而文字的绕行区域
+        # 仍按原尺寸算，结果是文字直接压进 21pt（实测 ox=21.1pt）。
+        # 留白交给 theme2.typ 里 wrapimg 的 boundary（只在障碍物 bbox 外侧扩，
+        # 不动图片本身）。
+        opts = "pos: %s, w: %s, h: %s, gap: %s" % (
+            q(pos), w, h, kvs.get("gap") or "4mm")
         if src:
             opts += ", src: %s" % q(src)
         return "#wrapimg([%s], %s)" % (body, opts)
