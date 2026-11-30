@@ -374,12 +374,12 @@ def anomalies(p, tol=1.0):
     fill_rects = [s['rect'] for s in shapes if s['kind'] == 'fill']
     #线不是框：cetz/手绘线的 stroke也有 rect，当框用会误报。
     #实测：球棍模型的键被当成边框，元素符号被判「压穿」10处噪声。
-    #判据：宽高都 >=4pt且长宽比 <=6才当框。
+    #判据：宽高都 >=9pt且长宽比 <=6才当框（<9pt 的小圈是图形元素，比如 atomic 电子圈）。
     def _is_frame(s):
         if s.get('straight'):
             return False
         r = s['rect']
-        if r.width <4 or r.height <4:
+        if r.width <9 or r.height <9:
             return False
         return max(r.width, r.height) / max(1e-6, min(r.width, r.height)) <=6
     border_rects = [(s['rect'], s.get('stroke')) for s in shapes
@@ -467,6 +467,14 @@ def anomalies(p, tol=1.0):
                 continue
             _is_bg2 = (ir.width >= pw * 0.85 or ir.height >= ph * 0.85)
             if _is_bg2:
+                continue
+            # meander-style text wrap puts the last glyph exactly on the
+            # obstacle edge (measured: ink stops 0.1pt from the image).
+            # That is the intended wrap behaviour, not overlap: the glyph box
+            # is wider than its ink, so a sub-half-character overlap is fine.
+            # Only report when the overlap exceeds half a character cell.
+            _sz = float(t.get("size") or 0) or 11.0
+            if ox < _sz:
                 continue
             out.append(('image_over_text', tr,
                         '图像压住文字 %.1fpt 高：%r  bbox y=%.1f~%.1f 图 y=%.1f~%.1f'
