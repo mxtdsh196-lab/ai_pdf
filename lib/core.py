@@ -31,7 +31,15 @@ if not os.path.isdir(PKG_DIR):
 
 FONT_DIRS = ['/sdcard/Download/Operit/projects/ai-pdf/fonts', '/sdcard/Download/ai_pdf_fonts', os.path.join(HERE, 'fonts')]
 
-PAPER = {'a4': 'a4', 'a5': 'a5', 'letter': 'us-letter', 'a3': 'a3', 'b5': 'b5',
+# Typst 的 paper 只认带标准前缀的名字，没有裸的 "b5"（实测 Typst 0.15.1
+# 报 expected "iso-b5" ... "jis-b5"）。而且 B5 本身有两套标准：
+#   jis-b5 = 182x257mm —— 中国印刷常用的 B5，也是 Word 里默认的 B5
+#   iso-b5 = 176x250mm —— ISO 216 国际标准
+# 所以 b5 默认走 JIS（符合中文场景习惯）；要用国际标准得显式写 iso-b5。
+PAPER = {'a3': 'a3', 'a4': 'a4', 'a5': 'a5',
+         'letter': 'us-letter', 'us-letter': 'us-letter',
+         'legal': 'us-legal', 'us-legal': 'us-legal',
+         'b5': 'jis-b5', 'jis-b5': 'jis-b5', 'iso-b5': 'iso-b5',
          '16-9': 'presentation-16-9', '169': 'presentation-16-9',
          '4-3': 'presentation-4-3', '43': 'presentation-4-3'}
 
@@ -106,7 +114,8 @@ def margin_typst(spec):
 
 PAPER_MM = {
     'a4': (210.0, 297.0), 'a5': (148.0, 210.0), 'a3': (297.0, 420.0),
-    'us-letter': (215.9, 279.4), 'b5': (176.0, 250.0),
+    'us-letter': (215.9, 279.4), 'us-legal': (215.9, 355.6),
+    'jis-b5': (182.0, 257.0), 'iso-b5': (176.0, 250.0),
     'presentation-16-9': (297.0, 167.06), 'presentation-4-3': (280.0, 210.0),
 }
 
