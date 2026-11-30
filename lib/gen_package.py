@@ -42,7 +42,10 @@ gnp = gnp_raw.replace(
     b"LIB = '/sdcard/Download/.typst_test/lib'")
 if gnp == gnp_raw:
     print('NOTE: LIB 行未替换（可能已是绝对路径）')
-gnpver = hashlib.sha256(gnp).hexdigest()[:16]
+# GNPVER 必须同时覆盖 gen_package.py 和 pdfxray.py：
+# 之前只算 gnp 自身，结果「只改 pdfxray.py 时 .gnpver 不变 -> needGnp=false
+# -> XRY 永远不重写」，改了半天 lint 跑的还是旧逻辑（踩过两次）。
+gnpver = hashlib.sha256(gnp + xry).hexdigest()[:16]
 ver = hashlib.sha256(core + md2t + theme + texm + mdm + mdm2 + fxg + qrg + xry).hexdigest()[:16]
 print('version', ver, 'gnpver', gnpver, 'sizes', len(core), len(md2t), len(theme))
 
@@ -70,7 +73,8 @@ PARAMS = [
  ('input_format', 'markdown（默认）或 html（按原始 HTML处理）', False),
  ('theme', '版式：report(报告讲义/宋体/默认)、handout(黑体紧凑)、resume(简历)、editorial(杂志/楷体)、minimal(极简)、certificate(证书)、slide(PPT幻灯片/16:9横版/每个#一级标题=一页)', False),
  ('palette', '配色：blue(默认)、ink(墨黑)、forest(森绿)、clay(陶土)、plum(梅紫)、gold(金曜)', False),
- ('page_size', '纸张：a4(默认)、a5、a3、b5、letter', False),
+ ('page_size', '纸张：a4(默认)、a5、a3、b5、iso-b5、letter、legal。'
+  ' b5 = 182x257mm（JIS，印刷常用）；要 ISO 176x250 就写 iso-b5', False),
  ('margin', '页边距，如22mm /22mm20mm(上下左右) /20mm18mm22mm18mm。不填用主题默认', False),
  ('base_size', '正文字号，如11pt /10.5pt /9pt。不填用主题默认', False),
  ('leading', '行距，如0.72em /1.0em。不填用主题默认', False),
@@ -133,6 +137,16 @@ COMPONENTS = (
  '【行内颜色】[文字]{color=danger} 语义色；[文字]{color=#BE123C} 指定十六进制；[文字]{gradient=true} 渐变字。'
  '::: pagebreak （强制分页，空内容）'
  '::: toc （自动目录，空内容）'
+ '【表格不拆分】默认表格可跨页（长表不丢行，表头自动重复）。小表想整块不拆，用 fenced div 包住它（等价写法 nobreak）：'
+ '  写法：单独一行 ::: keeptable，空一行，写表格，空一行，再单独一行 :::。当页放不下时整表挪到下一页。'
+  '  ★别包超过一页的长表（约 24 行以上）：单页放不下时，放不下的行会被压成文字重叠，比跨页难读得多。工具会报警。'
+ '【多栏/并排版面】不要从头到尾都竖着通下来。需要并排用这些：'
+ '  ::: side2 … :::  等宽两栏；::: side3 … ::: 三等分'
+ '  ::: side21 … ::: 宽左窄右 2:1，适合「正文 + 旁注」或「文字 + 图」'
+ '  ::: side12 … :::  窄左宽右 1:2，适合「要点 + 推导」；side31 / side13 更极端 3:1'
+ '  ::: twocol … :::  正文双栏流（报纸式），不靠标题切分；内容短时只会排一栏，很长才能自动平衡'
+ '  写法：::: side2 里用两个 ### 小标题分列，每个标题下面的内容成一列。少于两个会退化成普通段落并报警。'
+ '  ★排版节奏：讲义/教材正文優先纯文字 + 编号 + 行间公式；callout 色块连续别超过 2 个，否则整页变彩色斑马线、留白很多但没信息量。'
  '''
 ''' + collage_doc.COLLAGE_DOC + '''
 ''' + subject_doc.SUBJECT_DOC + '''
@@ -372,7 +386,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.5.5',
+ 'version': '2.5.25',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -858,13 +872,13 @@ LIB_DIRS = ['local/meander/0.4.6', 'local/basho/0.1.0']
 # preview 包（学科图形用）：cetz 量图、molchemist 化学结构式带 WASM、
 # cetz-plot 函数图、fletcher 流程图、alchemist 骨架式、chemformula 化学式。
 _PREVIEW = [
-    'preview/cetz/0.5.3', 'preview/cetz/0.5.2',        # 0.5.2 是 cetz-plot 的依赖
+    'preview/cetz/0.5.2',
     'preview/cetz-plot/0.1.4', 'preview/cetz-venn/0.2.0',
     'preview/cetz-fields/0.2.0', 'preview/fletcher/0.6.0',
-    'preview/molchemist/0.1.6', 'preview/alchemist/0.2.0',
-    'preview/chemformula/0.1.3', 'preview/ezchem/0.1.1',
-    'preview/physica/0.9.8', 'preview/oxifmt/1.0.0',
-    'preview/oxifmt/0.2.1', 'preview/tidy/0.3.0', 'preview/zap/0.6.0', 'preview/ctz-euclide/0.3.0', 'preview/quick-vertex/0.2.0', 'preview/conic-toan/0.4.2', 'preview/mitex/0.2.7',
+    'preview/molchemist/0.1.6', 'preview/maquette/0.2.0', 'preview/atomic/1.0.0', 
+    'preview/chemformula/0.1.3', 
+    'preview/oxifmt/1.0.0',
+    'preview/zap/0.6.0', 'preview/ctz-euclide/0.3.0', 'preview/quick-vertex/0.2.0', 'preview/conic-toan/0.4.2', 'preview/mitex/0.2.7',
 ]
 # 解包根目录：/sdcard/Download/.ai_pdf_runtime/typst-packages
 # 文本包在 LIB/typst-libs 下，preview 包直接读运行时的 typst-packages
