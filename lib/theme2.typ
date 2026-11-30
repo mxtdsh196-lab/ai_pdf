@@ -925,9 +925,14 @@
 
 // ---------- 文字环绕图片（wrapimg） ----------
 // 首行写 位置|宽|高|图片路径，其余行为正文。图片不存在时退化无色占位块。
-#let wrapimg(body, pos: "left-top", w: 42mm, h: 34mm, src: none, radius: 4pt) = {
+#let wrapimg(body, pos: "left-top", w: 42mm, h: 34mm, src: none, radius: 4pt, gap: 4mm) = {
+  // gap 不能省：中文行尾标点会往右伸，实测正文右边界 403.2pt 而图左缘 387.8pt，
+  // 正好压上 15pt。container 的 margin 才是给环绕留白的地方。
   meander.reflow({
     import meander: *
+    // 环绕算法会把文字顶到障碍物 bbox 边界上（实测余量恒为 0.1pt）。
+    // 所以留白只能靠把障碍物 bbox 本身向外扩：contour.margin 只扩水平，
+    // 纵向不扩（纵向会改变折行行数，把正文顶进下一段）。
     if src != none {
       placed(_wrap-pos(pos), box(
         width: w, height: h, radius: radius, clip: true,
@@ -936,7 +941,7 @@
     } else {
       placed(_wrap-pos(pos), box(width: w, height: h, fill: luma(235), radius: radius))
     }
-    container()
+    container(margin: gap)
     content(body)
   })
 }
@@ -1137,11 +1142,12 @@
 // ----------分子模型（球棍 /空间填充 / VSEPR） ----------
 //纯矢量：径向渐变球 +粗键。无 WASM、无外部数据，体积为0。
 //用法：::: draw里写 #molecule("CH4")或 #molecule("H2O", style: "space")
-#import "@preview/cetz:0.5.3" as cetz
+#import "@preview/cetz:0.5.2" as cetz
+#import "@preview/maquette:0.2.0": render-obj
 
 //元素：颜色、半径、字色
 #let _ecol2 = (
- "H": rgb("#CFCFCF"), "C": rgb("#3F3F46"), "N": rgb("#3050F8"),
+ "H": rgb("#B8B8B8"), "C": rgb("#3F3F46"), "N": rgb("#3050F8"),
  "O": rgb("#E8413A"), "F": rgb("#7CD44A"), "Cl": rgb("#2FA84F"),
  "Br": rgb("#A62929"), "S": rgb("#E8C547"), "P": rgb("#F08C2E"),
  "B": rgb("#F2B5B5"),
@@ -1158,11 +1164,50 @@
 )
 #let _ecol(e) = _ecol2.at(e, default: rgb("#888888"))
 #let _erad(e) = _erad2.at(e, default:0.34)
+
+//空间填充：范德华半径（Å/1.4，与球心距同量纲）
+#let _vrad2 = (
+ "H":0.857, "C":1.214, "N":1.107, "O":1.086, "F":1.05,
+ "Cl":1.25, "Br":1.28, "S":1.286, "P":1.286, "B":1.371,
+)
 #let _etxt(e) = _etxt2.at(e, default: rgb("#FFFFFF"))
+//球体光照：按光照函数生成17个色标，比手写几个色标平滑得多
+// lit = 1 - t^1.7：t是高光中心距离，lit从1降到0
+//矢量球体：偏心同心圆纯色叠加。不用 gradient.radial——typst会把它栅格化成72dpi位图
+//矢量球体：偏心同心圆纯色叠加（不用 gradient.radial，typst会把它栅格化成位图）
+//光照按球面法线：nz=sqrt(1-q^2) 做漫反射，sp 做高光；q是归一化半径（1=球缘，0=球心）
+#let _vsphere(dc, cx, cy, rc, col, n:44, kx: -0.30, ky:0.30, dif:0.62, spc:1.0, sharp:5.0, lmax:82%, dim:1.0) = {
+ for i in range(0, n) {
+ let u = (i *1.0) / (n -1)
+ let q = 1.0 - u *0.97
+ let nz = calc.sqrt(calc.max(1.0 - q * q, 0.0))
+ let sp = calc.pow(calc.max(1.0 - q *1.55, 0.0), sharp)
+ let lit = calc.min(nz * dif + sp * spc, 1.0)
+ //空气透视：越远对比度越低、越向背景色雾化（分前后最有效的手段）
+ let fm = calc.max(1.0 - dim,0.0 )
+ let sat =1.0 - fm *1.5
+ let lit2 =0.5 + (lit -0.5) * sat
+ let c0 = if lit2 >=0.5 { col.lighten((lit2 -0.5) *2.0 * lmax) } else { col.darken((0.5 - lit2) *2.0 *70%) }
+ let c = if fm >0.01 { c0.lighten(calc.min(fm *100%,45%)) } else if dim >1.001 { c0.lighten(calc.min((dim -1.0) *100%,30%)) } else { c0 }
+ dc((cx + kx * u * rc, cy + ky * u * rc), radius: rc * q, fill: c, stroke: none)
+ }
+}
+#let _sphere(col, cx: -33%, cy: -33%) = {
+  let n =16
+  let stops = ()
+  for i in range(0, n +1) {
+    let t = i / n
+    let lit = 1.0 - calc.pow(t, 1.45)
+ let c = if lit >=0.5 { col.lighten((lit -0.5) *2.0 *95%) } else { col.darken((0.5 - lit) *2.0 *34%) }
+    stops.push((c, t * 100%))
+  }
+  gradient.radial(..stops, center: (cx, cy), radius:138%)
+}
+
 
 //构型的二维投影（已算好坐标，Typst侧不做算术，避开空格坑）
 //数值是配体方向与相对键长，长度不等即有透视感
-#let _proj(p, ax:20deg, ay:25deg) = {
+#let _proj(p, ax:20deg, ay:25deg, cam:6.0) = {
  let x = p.at(0)
  let y = p.at(1)
  let z = if p.len() >2 { p.at(2) } else {0.0 }
@@ -1170,18 +1215,31 @@
  let z1 = -x * calc.sin(ay) + z * calc.cos(ay)
  let y2 = y * calc.cos(ax) - z1 * calc.sin(ax)
  let z2 = y * calc.sin(ax) + z1 * calc.cos(ax)
- (x1, y2, z2)
+ //透视：z2正 =远离观察者，除以相机距离 →近大远小
+ let dd = calc.max(cam + z2,0.05 )
+ (x1 * cam / dd, y2 * cam / dd, z2)
 }
 #let _shape = (
  "linear": ((1.0,0.0,0.0), (-1.0,0.0,0.0)),
- "bent": ((0.79, -0.61,0.0), (-0.79, -0.61,0.0)),
- "trigonal": ((0.0,1.0,0.0), (-0.87, -0.50,0.0), (0.87, -0.50,0.0)),
- "tetra": ((0.58,0.58,0.58), (0.58, -0.58, -0.58), (-0.58,0.58, -0.58), (-0.58, -0.58,0.58)),
+ "bent": ((0.79, -0.61, -0.34), (-0.79, -0.61, -0.34)),
+ "trigonal": ((0.0,1.0,0.55), (-0.87, -0.50, -0.275), (0.87, -0.50, -0.275)),
+ "tetra": ((0.0,1.0,0.0), (0.943, -0.333,0.0), (-0.471, -0.333,0.816), (-0.471, -0.333, -0.816)),
  "pyramid": ((0.0, -0.50,0.86), (0.76, -0.50, -0.43), (-0.76, -0.50, -0.43)),
- "bipyramid": ((0.0,1.0,0.0), (0.0, -1.0,0.0), (0.95,0.0,0.30), (-0.48,0.83, -0.15), (-0.48, -0.83, -0.15)),
+ "bipyramid": ((0.0,1.0,0.0), (0.0, -1.0,0.0), (0.95,0.0,0.30), (-0.50,0.0,0.866), (-0.50,0.0, -0.866)),
  "octa": ((0.0,1.0,0.0), (0.0, -1.0,0.0), (-1.0,0.0,0.0), (1.0,0.0,0.0), (0.0,0.0,1.0), (0.0,0.0, -1.0)),
 )
 
+
+//各构型的推荐视角：平面构型正对（左右对称），四面体/八面体斜视（张角均匀）
+#let _view = (
+ "linear": (15deg,0deg,6.0),
+ "bent": (15deg,0deg,6.0),
+ "trigonal": (15deg,0deg,6.0),
+ "tetra": (18deg,20deg,5.0),
+ "pyramid": (15deg,0deg,6.0),
+ "bipyramid": (28deg,0deg,6.0),
+ "octa": (26deg, -32deg,6.0),
+)
 //分子：中心、配体、构型、键角说明
 #let _mol = (
  "H2O": (c: "O", l: ("H", "H"), s: "bent", note: "104.5° V形"),
@@ -1202,7 +1260,173 @@
 
 #let mol-names() = _mol.keys().join(", ")
 
-#let molecule(name, style: "ball", width:42mm, labels: true, sc:1.0, ax:20deg, ay:25deg) = {
+#let molecule(name, style: "ball", width:42mm, labels: true, sc:1.0, ax:auto, ay:auto, cam:auto) = {
+ let key = name.trim()
+ let m = _mol.at(key, default: none)
+ if m == none {
+ [分子 #(key)不在预置表，可用：] + mol-names()
+ } else {
+ let c = m.c
+ let lig = m.l
+ let dirs = _shape.at(m.s)
+ let sp = style == "space"
+ let vw = _view.at(m.s, default: (18deg, -15deg,5.0))
+ let axx = if ax == auto { vw.at(0) } else { ax }
+ let ayy = if ay == auto { vw.at(1) } else { ay }
+ let camx = if cam == auto { vw.at(2) } else { cam }
+ let showlab = if sp {false } else {labels }
+ let d = if sp {0.99 } else {0.98 }
+ //基础半径（未投影）：球棍按共价半径，空间填充按范德华半径
+ let rad(e) = if sp { _vrad2.at(e, default:1.1) *0.58 } else { _erad(e) *1.0 }
+ //球体在透视下的屏幕半径：R = r*cam / sqrt(D*D - r*r)，D = cam + z
+ let srad(z, r0) = {
+ let dd = camx + z
+ r0 * camx / calc.sqrt(calc.max(dd * dd - r0 * r0,0.0004 ))
+ }
+ //深度缩放比，给线宽和描边用（近粗远细）
+ let dscale(z) = camx / calc.max(camx + z,0.05 )
+ //三维方向 →透视投影（先立体、再投影）
+ let items = lig.enumerate().map(((idx, e)) => {
+ let dv = dirs.at(idx)
+ let dvz = if dv.len() >2 { dv.at(2) } else {0.0 }
+ let pr = _proj((dv.at(0) * d, dv.at(1) * d, dvz * d), ax: axx, ay: ayy, cam: camx)
+ (z: pr.at(2), e: e, x: pr.at(0), y: pr.at(1), isC: false)
+ })
+ items = items + ((z:0.0, e: c, x:0.0, y:0.0, isC: true),)
+ //画家算法：远的先画，近的后画
+ let ord = items.sorted(key: it => -it.z)
+ //单位长度按最外缘（投影后半径）自适应，width参数才是真宽度
+ let hw = ord.map(it => calc.abs(it.x) + srad(it.z, rad(it.e) * sc)).fold(0.0, (a, b) => calc.max(a, b))
+ let unit = width *0.5 / calc.max(hw,0.001 )
+ cetz.canvas(length: unit, {
+ import cetz.draw: *
+ //键先整体画一轮，全部在球之下；近粗远细
+ if not sp {
+ for it in ord {
+ if not it.isC {
+ //棒：梯形（近端粗、远端细），比等宽直线更像圆柱
+ let bx = it.x
+ let by = it.y
+ let bl = calc.max(calc.sqrt(bx * bx + by * by),0.001 )
+ let nx = -by / bl
+ let ny = bx / bl
+ let w0 =0.072
+ let w1 = w0 *0.70
+ line((nx * w0, ny * w0), (bx + nx * w1, by + ny * w1), (bx - nx * w1, by - ny * w1), (-nx * w0, -ny * w0), close: true, fill: rgb("#5A6472"), stroke: none)
+ }
+ }
+ }
+ for it in ord {
+ let rc = srad(it.z, rad(it.e) * sc)
+ let col = _ecol(it.e)
+ let dimz =1.0 - it.z *0.30
+ _vsphere(circle, it.x, it.y, rc, col, dim: dimz)
+ //景深轮廓：近处球边缘清晰、远处球几乎无轮廓
+ if not sp {
+ let ew = calc.max(calc.min(1.0 - it.z *0.75,1.0 ),0.0 )
+ if ew >0.08 {
+ circle((it.x, it.y), radius: rc, fill: none, stroke: (0.95pt * ew) + col.darken(48%))
+ }
+ }
+ }
+ //标签单独一轮，画在所有球之上；字号随深度
+ if showlab {
+ for it in ord {
+ let rc2 = srad(it.z, rad(it.e) * sc)
+ //白字元素（C/N/O/Cl/Br）加细黑描边；深色字（H/F/B/S/P）不加，否则笔画会被描边吃掉
+ let labstroke = if it.e in ("C", "N", "O", "Cl", "Br") {0.014 * rc2 * unit + rgb("#1A1A1A") } else { none }
+ content((it.x, it.y), text(size: rc2 * unit *0.95, weight: "bold", fill: _etxt(it.e), stroke: labstroke, it.e))
+ }
+ }
+ })
+ }
+}
+
+//方便调用的两个包装：不需要写字符串引号
+// #mol[H2O]球棍； #molspace[H2O]空间填充
+#let mol(body, width:42mm, labels: true, cam:auto, ax:auto, ay:auto) = molecule(body.text, style: "ball", width: width, labels: labels, cam: cam, ax: ax, ay: ay)
+#let molspace(body, width:42mm, cam:auto, ax:auto, ay:auto) = molecule(body.text, style: "space", width: width, cam: cam, ax: ax, ay: ay)
+
+// === 3D 分子模型：Typst 现算 OBJ，交 maquette 渲染 ===
+#let fnum(x) = str(calc.round(x, digits: 4)).replace("−", "-")
+#let _kdstr(c) = {
+  let h = color.to-hex(c)
+  let n = s => int(s, base: 16) / 255.0
+  fnum(n(h.slice(1, 3))) + " " + fnum(n(h.slice(3, 5))) + " " + fnum(n(h.slice(5, 7)))
+}
+
+#let ball-geo(cx, cy, cz, r, mat, nu: 18, nv: 12) = {
+  let vs = ((cx, cy, cz + r),)
+  for j in range(1, nv) {
+    let th = calc.pi * j / nv
+    for i in range(0, nu) {
+      let ph = 2 * calc.pi * i / nu
+      vs.push((cx + r * calc.sin(th) * calc.cos(ph), cy + r * calc.sin(th) * calc.sin(ph), cz + r * calc.cos(th)))
+    }
+  }
+  vs.push((cx, cy, cz - r))
+  let fs = ()
+  let ring0 = 1
+  for i in range(0, nu) {
+    fs.push((0, ring0 + i, ring0 + calc.rem(i + 1, nu)))
+  }
+  for j in range(0, nv - 2) {
+    let a = ring0 + j * nu
+    let b = a + nu
+    for i in range(0, nu) {
+      let i2 = calc.rem(i + 1, nu)
+      fs.push((a + i, b + i, b + i2))
+      fs.push((a + i, b + i2, a + i2))
+    }
+  }
+  let last = ring0 + (nv - 2) * nu
+  let bot = ring0 + (nv - 1) * nu
+  for i in range(0, nu) {
+    fs.push((bot, last + calc.rem(i + 1, nu), last + i))
+  }
+  (vs: vs, fs: fs, mat: mat)
+}
+
+#let rod-geo(p0, p1, r, mat, n: 12) = {
+  let ax = (p1.at(0) - p0.at(0), p1.at(1) - p0.at(1), p1.at(2) - p0.at(2))
+  let L = calc.max(calc.sqrt(ax.at(0) * ax.at(0) + ax.at(1) * ax.at(1) + ax.at(2) * ax.at(2)), 0.0001)
+  let ux = (ax.at(0) / L, ax.at(1) / L, ax.at(2) / L)
+  let ref = if calc.abs(ux.at(2)) < 0.9 { (0.0, 0.0, 1.0) } else { (1.0, 0.0, 0.0) }
+  let t1 = (ux.at(1) * ref.at(2) - ux.at(2) * ref.at(1), ux.at(2) * ref.at(0) - ux.at(0) * ref.at(2), ux.at(0) * ref.at(1) - ux.at(1) * ref.at(0))
+  let l1 = calc.max(calc.sqrt(t1.at(0) * t1.at(0) + t1.at(1) * t1.at(1) + t1.at(2) * t1.at(2)), 0.0001)
+  let u = (t1.at(0) / l1, t1.at(1) / l1, t1.at(2) / l1)
+  let w = (ux.at(1) * u.at(2) - ux.at(2) * u.at(1), ux.at(2) * u.at(0) - ux.at(0) * u.at(2), ux.at(0) * u.at(1) - ux.at(1) * u.at(0))
+  let vs = ()
+  for i in range(0, n) {
+    let a = 2 * calc.pi * i / n
+    let dy = r * calc.cos(a)
+    let dz = r * calc.sin(a)
+    let d = (u.at(0) * dy + w.at(0) * dz, u.at(1) * dy + w.at(1) * dz, u.at(2) * dy + w.at(2) * dz)
+    vs.push((p0.at(0) + d.at(0), p0.at(1) + d.at(1), p0.at(2) + d.at(2)))
+    vs.push((p1.at(0) + d.at(0), p1.at(1) + d.at(1), p1.at(2) + d.at(2)))
+  }
+  let fs = ()
+  for i in range(0, n) {
+    let i2 = calc.rem(i + 1, n)
+    fs.push((2 * i, 2 * i + 1, 2 * i2 + 1))
+    fs.push((2 * i, 2 * i2 + 1, 2 * i2))
+  }
+  (vs: vs, fs: fs, mat: mat)
+}
+
+// 顶点索引用 0-based 本地索引，拼装时统一加偏移（否则后画的物体全指到第一个物体的顶点）
+#let _assemble(geos) = {
+  let acc = geos.fold((lines: (), off: 0), (a, g) => {
+    let vl = g.vs.map(v => "v " + fnum(v.at(0)) + " " + fnum(v.at(1)) + " " + fnum(v.at(2)))
+    let fl = ("usemtl " + g.mat,) + g.fs.map(f => "f " + str(f.at(0) + a.off + 1) + " " + str(f.at(1) + a.off + 1) + " " + str(f.at(2) + a.off + 1))
+    (lines: a.lines + vl + fl, off: a.off + g.vs.len())
+  })
+  acc.lines.join("\n")
+}
+
+// 3D 视角：按构型选水平角（八面体要斜看、双锥要正对）
+#let _az3d = ("linear": 10, "bent": 22, "trigonal": 18, "tetra": 25, "pyramid": 20, "bipyramid": 15, "octa": 22.5)
+#let molecule3d(name, style: "ball", width: 24mm, cam: 3.4, azim: auto, aa: 2, upv: (0, 1, 0)) = {
   let key = name.trim()
   let m = _mol.at(key, default: none)
   if m == none {
@@ -1212,46 +1436,137 @@
     let lig = m.l
     let dirs = _shape.at(m.s)
     let sp = style == "space"
-    let showlab = if sp {false } else {labels }
-    let d = if sp {0.74 } else {0.98 }
-    let rs = if sp {1.52 } else {0.86 }
-    let unit = width *0.29
-    //三维方向 →正交投影，按深度排序（画家算法），半径按深度缩放
-    let items = lig.enumerate().map(((idx, e)) => {
-      let dv = dirs.at(idx)
-      let dvz = if dv.len() >2 { dv.at(2) } else {0.0 }
-      let pr = _proj((dv.at(0) * d, dv.at(1) * d, dvz), ax: ax, ay: ay)
-      (z: pr.at(2), e: e, x: pr.at(0), y: pr.at(1), isC: false)
+    let az = if azim == auto { _az3d.at(m.s, default: 25) } else { azim }
+    let br = if sp { 0.92 } else { 1.0 }
+    let rad(e) = if sp { _vrad2.at(e, default: 1.1) * 0.58 } else { _erad(e) * 0.62 }
+    let parts = lig.enumerate().map(((i, e)) => {
+      let d = dirs.at(i)
+      let dvz = if d.len() > 2 { d.at(2) } else { 0.0 }
+      let p = (d.at(0) * br, d.at(1) * br, dvz * br)
+      let rod = if sp { () } else { (rod-geo((0.0, 0.0, 0.0), p, 0.085, "rod"),) }
+      rod + (ball-geo(p.at(0), p.at(1), p.at(2), rad(e), e),)
     })
-    items = items + ((z:0.0, e: c, x:0.0, y:0.0, isC: true),)
-    let ord = items.sorted(key: it => it.z)
-    cetz.canvas(length: unit, {
-      import cetz.draw: *
-      for it in ord {
-        let k =1.0 / (1.0 -0.11 * it.z)
-        let rc = _erad(it.e) * rs * sc * k
-        let col = _ecol(it.e)
-        if not sp and not it.isC {
-         line((0,0), (it.x, it.y), stroke:0.065cm + rgb("#5A6472"))
-        }
-        circle((it.x, it.y), radius: rc, fill: gradient.radial(
-         (rgb("#FFFFFF"),0%), (col.lighten(70%),7%), (col.lighten(28%),20%), (col.lighten(4%),40%), (col,60%), (col.darken(20%),84%), (col.darken(32%),100%),
-         center: (-33%, -33%), radius:138%,
-        ), stroke:0.3pt + col.darken(35%))
-             }
-      //标签单独一轮，画在所有球之上
-      if showlab {
-        for it in ord {
-         let k2 =1.0 / (1.0 -0.11 * it.z)
-         let rc2 = _erad(it.e) * rs * sc * k2
-         content((it.x, it.y), text(size: rc2 * unit *1.15, weight: "bold", fill: _etxt(it.e), stroke: 0.16 * rc2 * unit + rgb("#FFFFFF"), it.e))
-        }
-      }
-    })
+    let geos = (ball-geo(0.0, 0.0, 0.0, rad(c), c),) + parts.flatten()
+    let mats = geos.map(g => g.mat).fold((), (a, x) => if x in a { a } else { a + (x,) })
+    let mtl = mats.map(mm => "newmtl " + mm + "\nKd " + (if mm == "rod" { "0.46 0.50 0.57" } else { _kdstr(_ecol2.at(mm, default: rgb("#888888"))) }) + "\n").join("")
+    render-obj(_assemble(geos), mtl: mtl, azimuth: az, distance: cam, antialias: aa, width: width, height: width, background: none, up: upv)
   }
 }
 
-//方便调用的两个包装：不需要写字符串引号
-// #mol[H2O]球棍； #molspace[H2O]空间填充
-#let mol(body, width:42mm, labels: true) = molecule(body.text, style: "ball", width: width, labels: labels)
-#let molspace(body, width:42mm) = molecule(body.text, style: "space", width: width)
+#let mol3d(body, width: 24mm, cam: 3.4, azim: auto, upv: (0, 1, 0)) = molecule3d(body.text, style: "ball", width: width, cam: cam, azim: azim, upv: upv)
+#let molspace3d(body, width: 24mm, cam: 3.4, azim: auto) = molecule3d(body.text, style: "space", width: width, cam: cam, azim: azim)
+
+// === 物理受力分析（斜面）：fbd-slope(theta: 30deg, show-decomp: false) ===
+#let fbd-slope(theta: 30deg, show-decomp: false, alen: 1.2) = {
+  let th = theta
+  cetz.canvas(length: 1cm, {
+    import cetz.draw: *
+    let arr(from, dir, label, col, ln) = {
+      let l = calc.sqrt(dir.at(0) * dir.at(0) + dir.at(1) * dir.at(1))
+      let u = (dir.at(0) / l, dir.at(1) / l)
+      let to = (from.at(0) + u.at(0) * ln, from.at(1) + u.at(1) * ln)
+      line(from, to, stroke: 1.1pt + col, mark: (end: ">", fill: col, scale: 0.55))
+      content((from.at(0) + u.at(0) * (ln + 0.3), from.at(1) + u.at(1) * (ln + 0.3)), text(size: 9pt, fill: col, label))
+    }
+    let L = 3.2
+    let H = L * calc.tan(th)
+    line((0, 0), (L, 0), (L, H), close: true, stroke: 0.9pt, fill: luma(246))
+    let t = 0.42
+    let px = L * t
+    let py = H * t
+    let bw = 0.62
+    let bh = 0.40
+    let ux = calc.cos(th)
+    let uy = calc.sin(th)
+    let nx = -calc.sin(th)
+    let ny = calc.cos(th)
+    let c1 = (px + ux * bw, py + uy * bw)
+    let c2 = (c1.at(0) + nx * bh, c1.at(1) + ny * bh)
+    let c3 = (px + nx * bh, py + ny * bh)
+    line((px, py), c1, c2, c3, close: true, stroke: 0.9pt, fill: white)
+    let gx = (px + c2.at(0)) / 2
+    let gy = (py + c2.at(1)) / 2
+    // 重力：长度不超过地面
+    arr((gx, gy), (0, -1), $G$, rgb("#C0392B"), calc.min(alen, gy - 0.12))
+    arr((gx, gy), (nx, ny), $N$, rgb("#2471A3"), alen * 0.85)
+    arr((gx, gy), (ux, uy), $f$, rgb("#1E8449"), alen * 0.70)
+    // 倾角标在左下角（地面与斜面的夹角）
+    let ra = 0.85
+    let a1 = (ra, 0)
+    let a2 = (ra * calc.cos(th / 2) * 1.06, ra * calc.sin(th / 2) * 1.06)
+    let a3 = (ra * calc.cos(th), ra * calc.sin(th))
+    line(a1, a2, a3, stroke: 0.7pt)
+    content((1.25,0.28), text(size: 9pt, [θ]))
+    if show-decomp {
+      arr((gx, gy), (-nx, -ny), $G_(\u{22A5})$, rgb("#C0392B"), alen * 0.55)
+      arr((gx, gy), (-ux, -uy), $G_(\u{2225})$, rgb("#C0392B"), alen * 0.55)
+    }
+  })
+}
+
+// === 物理光路：凸透镜成像 ray-lens(f: 1.3, u: 3.2, h: 0.85) ===
+#let ray-lens(f: 1.3, u: 3.2, h: 0.85, show-third: true) = {
+  cetz.canvas(length: 1cm, {
+    import cetz.draw: *
+    let v = u * f / (u - f)
+    let hi = -h * v / u
+    let xr = calc.max(v, f * 1.6) * 1.18 + 0.6
+    let xl = -u - 0.9
+    // 主光轴
+    line((xl, 0), (xr, 0), stroke: 0.6pt + luma(130))
+    // 透镜
+    circle((0, 0), radius: (0.10, 1.45), fill: luma(230), stroke: 0.8pt)
+    // 焦点与 2F
+    let pts = ((-2 * f, $2F$), (-f, $F$), (f, $F'$), (2 * f, $2F'$))
+    for (x, lab) in pts {
+      line((x, -0.07), (x, 0.07), stroke: 0.6pt)
+      content((x, -0.3), text(size: 7pt, lab))
+    }
+    // 物（红箭头）
+    let red = rgb("#C0392B")
+    line((-u, 0), (-u, h), stroke: 1.3pt + red, mark: (end: ">", fill: red, scale: 0.6))
+    content((-u, h + 0.28), text(size: 8pt, fill: red, $A$))
+    // 光线1：平行主轴 → 过 F'
+    let c1 = rgb("#2471A3")
+    line((-u, h), (0, h), stroke: 0.8pt + c1)
+    line((0, h), (xr, h - h / f * xr), stroke: 0.8pt + c1)
+    // 光线2：过光心，不偏折
+    let c2 = rgb("#1E8449")
+    line((-u, h), (xr, -h * xr / u), stroke: 0.8pt + c2)
+    // 光线3：过 F → 出射平行主轴
+    if show-third {
+      let c3 = rgb("#8E44AD")
+      let y0 = -h * f / (u - f)
+      line((-u, h), (0, y0), stroke: 0.8pt + c3)
+      line((0, y0), (xr, y0), stroke: 0.8pt + c3)
+    }
+    // 像（橙箭头）
+    let org = rgb("#E67E22")
+    line((v, 0), (v, hi), stroke: 1.3pt + org, mark: (end: ">", fill: org, scale: 0.6))
+    content((v, hi - 0.32), text(size: 8pt, fill: org, $A'$))
+  })
+}
+
+// === 技术三视图 three-view(a: 2.0, b: 1.2, c: 1.4) ===
+#let three-view(a: 2.0, b: 1.2, c: 1.4, gap: 0.55, lab: true) = {
+  // 标签画在 y<0 的位置，cetz 默认不把它算进 bbox（只有 content 参与），
+  // 于是 canvas 高度偏小、下一段正文会压上来。用 cetz 官方 padding
+  // 把下边界扩出去（padding 单位是坐标单位，内部会乘 length）。
+  let pad-b = if lab { 0.62 } else { 0.06 }
+  block(above: 10pt, below: 8pt)[
+  #cetz.canvas(length: 1cm, padding: (bottom: pad-b), {
+    import cetz.draw: *
+    // 主视图（正视图）
+    line((0, 0), (a, 0), (a, b), (0, b), close: true, stroke: 0.9pt)
+    // 俯视图（主视图正下方，共享宽度）
+    line((0, -c - gap), (a, -c - gap), (a, -gap), (0, -gap), close: true, stroke: 0.9pt)
+    // 左视图（主视图正右方，共享高度）
+    line((a + gap, 0), (a + gap + c, 0), (a + gap + c, b), (a + gap, b), close: true, stroke: 0.9pt)
+    if lab {
+      content((a / 2, -0.42), text(size: 7.5pt, [主视图]))
+      content((a / 2, -c - gap - 0.42), text(size: 7.5pt, [俯视图]))
+      content((a + gap + c / 2, -0.42), text(size: 7.5pt, [左视图]))
+    }
+  })
+  ]
+}
