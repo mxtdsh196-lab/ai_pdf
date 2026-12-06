@@ -1548,25 +1548,84 @@
 }
 
 // === 技术三视图 three-view(a: 2.0, b: 1.2, c: 1.4) ===
-#let three-view(a: 2.0, b: 1.2, c: 1.4, gap: 0.55, lab: true) = {
-  // 标签画在 y<0 的位置，cetz 默认不把它算进 bbox（只有 content 参与），
-  // 于是 canvas 高度偏小、下一段正文会压上来。用 cetz 官方 padding
-  // 把下边界扩出去（padding 单位是坐标单位，内部会乘 length）。
-  let pad-b = if lab { 0.62 } else { 0.06 }
+// === 技术三视图 three-view(a, b, c, hole: 0) — 长方体 ===
+// a=长(主视图宽) b=高 c=深。按第一角投影：主视图左上、俯视图正下方、左视图正右方。
+// 纯长方体的三视图就是三个矩形，不会有虚线；要看虚线/虚实判定，
+// 抳 hole>0（直径，单位 cm）开一个上下贯通的圆柱孔：
+//   主/左视图里孔壁是不可见轮廓 → 虚线；俯视图里圆孔可见 → 实线。
+#let three-view(a: 2.0, b: 1.2, c: 1.4, gap: 0.55, lab: true, dim: true, hole: 0) = {
+  let r = hole / 2
+  let hx = a / 2
+  // 标签/尺寸画在 y<0 方向，cetz 默认只把 content 算进 bbox，
+  // 必须用 padding 把下边界扩出去，否则下一段正文会压上来。
+  let pad-b = if lab { 1.05 } else if dim { 0.85 } else { 0.06 }
+  let th = 0.9pt
+  let hid = (dash: "dashed", thickness: 0.5pt)
+  let cen = (dash: "densely-dash-dotted", thickness: 0.35pt)
+  let dimc = rgb("#7A8494")
   block(above: 10pt, below: 8pt)[
   #cetz.canvas(length: 1cm, padding: (bottom: pad-b), {
     import cetz.draw: *
-    // 主视图（正视图）
-    line((0, 0), (a, 0), (a, b), (0, b), close: true, stroke: 0.9pt)
-    // 俯视图（主视图正下方，共享宽度）
-    line((0, -c - gap), (a, -c - gap), (a, -gap), (0, -gap), close: true, stroke: 0.9pt)
-    // 左视图（主视图正右方，共享高度）
-    line((a + gap, 0), (a + gap + c, 0), (a + gap + c, b), (a + gap, b), close: true, stroke: 0.9pt)
+
+    // 尺寸线必须定义在 import 之后，否则里面的 line/content 取不到。
+    let hdim(x0, x1, y, val) = {
+      line((x0, y), (x1, y), stroke: (thickness: 0.45pt, paint: dimc),
+        mark: (end: ">", fill: dimc, scale: 0.3))
+      line((x0, y - 0.07), (x0, y + 0.07), stroke: (thickness: 0.45pt, paint: dimc))
+      line((x1, y - 0.07), (x1, y + 0.07), stroke: (thickness: 0.45pt, paint: dimc))
+      content(((x0 + x1) / 2, y + 0.04), anchor: "south", text(size: 6.5pt, fill: dimc, val))
+    }
+    let vdim(y0, y1, x, val) = {
+      line((x, y0), (x, y1), stroke: (thickness: 0.45pt, paint: dimc),
+        mark: (end: ">", fill: dimc, scale: 0.3))
+      line((x - 0.07, y0), (x + 0.07, y0), stroke: (thickness: 0.45pt, paint: dimc))
+      line((x - 0.07, y1), (x + 0.07, y1), stroke: (thickness: 0.45pt, paint: dimc))
+      content((x + 0.05, (y0 + y1) / 2), anchor: "west", text(size: 6.5pt, fill: dimc, val))
+    }
+
+    let yt = -c - gap                  // 俯视图上沿 y
+    let xl = a + gap                   // 左视图左沿 x
+
+    // ── 主视图：矩形 a×b ──
+    line((0, 0), (a, 0), (a, b), (0, b), close: true, stroke: th)
+
+    // ── 俯视图：矩形 a×c ──
+    line((0, yt), (a, yt), (a, -gap), (0, -gap), close: true, stroke: th)
+
+    // ── 左视图：矩形 c×b ──
+    line((xl, 0), (xl + c, 0), (xl + c, b), (xl, b), close: true, stroke: th)
+
+    if hole > 0 {
+      // 主视图：孔的两条母线看不见 → 虚线
+      line((hx - r, 0), (hx - r, b), stroke: hid)
+      line((hx + r, 0), (hx + r, b), stroke: hid)
+      // 中心线（点画线）
+      line((hx, -0.16), (hx, b + 0.16), stroke: cen)
+      // 左视图：同样两条虚线（孔沿深度方向贯通）
+      line((xl + c / 2 - r, 0), (xl + c / 2 - r, b), stroke: hid)
+      line((xl + c / 2 + r, 0), (xl + c / 2 + r, b), stroke: hid)
+      line((xl + c / 2, -0.16), (xl + c / 2, b + 0.16), stroke: cen)
+      // 俯视图：圆孔可见 → 实线；加中心十字
+      circle((hx, yt + c / 2), radius: r, stroke: th)
+      line((hx - r - 0.12, yt + c / 2), (hx + r + 0.12, yt + c / 2), stroke: cen)
+      line((hx, yt + c / 2 - r - 0.12), (hx, yt + c / 2 + r + 0.12), stroke: cen)
+    }
+
+    if dim {
+      hdim(0, a, b + 0.44, str(a) + "cm")
+      vdim(0, b, -0.46, str(b) + "cm")
+      vdim(yt, -gap, a + 0.46, str(c) + "cm")
+    }
     if lab {
-      content((a / 2, -0.42), text(size: 7.5pt, [主视图]))
-      content((a / 2, -c - gap - 0.42), text(size: 7.5pt, [俯视图]))
-      content((a + gap + c / 2, -0.42), text(size: 7.5pt, [左视图]))
+      content((a / 2, -0.30), text(size: 7.5pt, [主视图]))
+      content((a / 2, yt - 0.76), text(size: 7.5pt, [俯视图]))
+      content((xl + c / 2, -0.30), text(size: 7.5pt, [左视图]))
+      if hole > 0 {
+        // 孔径标注必须排在宽度尺寸数字上方，否则两串文字会在 b+0.5 附近重叠
+        // （pdf_lint 实测报 overlap 19.2x3.8pt）。
+        content((hx, b + 0.98), text(size: 6.5pt, fill: dimc, [Ø] + str(hole) + "cm"))
+      }
     }
   })
-  ]
+]
 }
