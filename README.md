@@ -84,7 +84,7 @@ lib/
 ├── md2typst.py     3325 行  Markdown → Typst（pandoc JSON AST）
 ├── theme2.typ      1630 行  主题引擎：页面 / 标题 / 组件 / 幻灯片 / 学科图形
 ├── gen_package.py   969 行  打包器（base64 内嵌 → 单文件 js）
-├── pdfxray.py       665 行  PDF 反向解析：字符画 / 可疑项 / 特效清单
+├── pdfxray.py       851 行  PDF 反向解析：字符画（含位图明暗）/ 可疑项 / 特效清单
 ├── mermaid.py       631 行  flowchart
 ├── mermaid2.py      590 行  sequence / gantt / classDiagram
 ├── qrgen.py         412 行  QR 编码器（零依赖）
