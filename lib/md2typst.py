@@ -190,6 +190,272 @@ def _len_ok(raw, lo, hi, label):
     return ("%g%s" % (val, unit))
 
 
+# ============================================================
+# 学科图形白名单：只有这些预置函数允许在正文里直接执行 Typst。
+# 为什么不全放开：正文里任何 #xxx 都变可执行代码，用户粘来的
+# 微博话题、#1 编号、# TODO 都会被当代码跑，轻则报错重则注入。
+# 白名单外的 #name[...] 一律转义成字面量，并在 warnings 里点名。
+# ============================================================
+_TY_WHITELIST = frozenset([
+    "mol", "molspace", "mol3d", "molecule", "molecule3d",
+    "molspace3d", "ball-geo", "rod-geo",
+    "fbd-slope", "ray-lens", "three-view",
+])
+
+# 白名单调用的暂存位（PUA 私用区，pandoc 不会动）
+_TY_O = chr(0xE008)
+_TY_C = chr(0xE009)
+_ty_calls = []
+_ty_warned = set()
+
+
+def _ty_scan(s):
+    """把字符串切成 [(kind, text)]。kind='txt' 是普通文本，'call' 是白名单内的
+    Typst 调用原文。支持三种形态：#f[a] / #f(a) / #f(a)[b]。
+    括号必须自平衡，否则当普通文本——一个没配对的 [ 会吞掉后文。"""
+    out = []
+    buf = []
+    i = 0
+    n = len(s)
+
+    def _bal(k, op, cl):
+        """从 k 处（指向 op）找配对，返回收尾后的下标；不平衡返回 None。"""
+        d = 0
+        while k < n:
+            if s[k] == op:
+                d += 1
+            elif s[k] == cl:
+                d -= 1
+                if d == 0:
+                    return k + 1
+            k += 1
+        return None
+
+    while i < n:
+        ch = s[i]
+        if ch == "#" and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] == "_"):
+            j = i + 1
+            while j < n and (s[j].isalnum() or s[j] in "_-."):
+                j += 1
+            name = s[i + 1:j]
+            if name in _TY_WHITELIST:
+                k = j
+                had = False
+                ok = True
+                if k < n and s[k] == "(":
+                    k2 = _bal(k, "(", ")")
+                    if k2 is None:
+                        ok = False
+                    else:
+                        k = k2
+                        had = True
+                if ok and k < n and s[k] == "[":
+                    k2 = _bal(k, "[", "]")
+                    if k2 is None:
+                        ok = False
+                    else:
+                        k = k2
+                        had = True
+                if ok and had:
+                    if buf:
+                        out.append(("txt", "".join(buf)))
+                        buf = []
+                    out.append(("call", s[i:k]))
+                    i = k
+                    continue
+            buf.append(ch)
+            i += 1
+        else:
+            buf.append(ch)
+            i += 1
+    if buf:
+        out.append(("txt", "".join(buf)))
+    return out
+
+
+def _ty_stash_text(t):
+    """把一段纯文本里的白名单调用换成占位符，返回替换后的字符串。"""
+    segs = _ty_scan(t)
+    if not any(k == "call" for k, _v in segs):
+        return t
+    out = []
+    for k, v in segs:
+        if k == "call":
+            _ty_calls.append(v)
+            out.append(_TY_O + str(len(_ty_calls) - 1) + _TY_C)
+        else:
+            out.append(v)
+    return "".join(out)
+
+
+def _ty_stash_line(ln):
+    """按行替换，但跳过行内代码 span（`#mol[H2O]` 是举例，不能当调用）。"""
+    if "#" not in ln:
+        return ln
+    parts = []
+    buf = []
+    i = 0
+    n = len(ln)
+    while i < n:
+        if ln[i] == "`":
+            j = i
+            while j < n and ln[j] == "`":
+                j += 1
+            run = ln[i:j]
+            k = ln.find(run, j)
+            if k < 0:
+                buf.append(ln[i:])
+                i = n
+                break
+            parts.append(_ty_stash_text("".join(buf)))
+            buf = []
+            parts.append(ln[i:k + len(run)])
+            i = k + len(run)
+        else:
+            buf.append(ln[i])
+            i += 1
+    parts.append(_ty_stash_text("".join(buf)))
+    return "".join(parts)
+
+
+def _ty_fence_walk(md, fn):
+    """逐行跑 fn，但围栏代码块（``` / ~~~）内部整段跳过。"""
+    out = []
+    fence = None
+    for ln in md.split(chr(10)):
+        st = ln.lstrip()
+        if fence is None:
+            mm = _re.match(r"^(`{3,}|~{3,})", st)
+            if mm:
+                fence = mm.group(1)
+                out.append(ln)
+                continue
+            out.append(fn(ln))
+        else:
+            mm = _re.match(r"^(`{3,}|~{3,})[ \t]*$", st)
+            if mm and st.startswith(fence[0] * len(fence)):
+                fence = None
+            out.append(ln)
+    return chr(10).join(out)
+
+
+def _ty_stash_all(md):
+    del _ty_calls[:]
+    _ty_warned.clear()
+    return _ty_fence_walk(md, _ty_stash_line)
+
+
+# 行内尺寸上限：mol/mol3d 等预设 width 默认 42mm / 24mm，直接摆进
+# 行内 box 会把行高撑成三行，文字只能贴在图形底边（实测）。
+# 行内统一限到 16mm；用户显式写了 width: 就不动。
+_TY_INLINE_MAX = 16
+# 哪些函数的第一个位置参是宽度的关键字（预设默认值很大）
+_TY_WPT = frozenset([
+    "mol", "molspace", "mol3d", "molspace3d",
+    "molecule", "molecule3d",
+])
+
+
+def _ty_inline_fit(src):
+    """给行内调用补一个合理的 width。已带 width: 的保持用户值。"""
+    mm = _re.match(r"#([A-Za-z][A-Za-z0-9_\-.]*)", src)
+    if not mm or mm.group(1) not in _TY_WPT:
+        return src
+    if "width:" in src or "width :" in src:
+        return src
+    nm = mm.group(1)
+    rest = src[len(mm.group(0)):]
+    if rest.startswith("["):
+        # #mol[H2O] -> #mol(width:16mm)[H2O]
+        return "#" + nm + "(width:" + str(_TY_INLINE_MAX) + "mm)" + rest
+    if rest.startswith("("):
+        # #mol(cam: 5)[H2O] -> #mol(width:16mm, cam: 5)[H2O]
+        body = rest[1:]
+        return "#" + nm + "(width:" + str(_TY_INLINE_MAX) + "mm, " + body
+    return src
+
+
+def _ty_restore(s):
+    """把占位符还原成行内 Typst 调用：#box[...] 保持基线不撑行高。
+    返回 None 表示这段里没有占位符。"""
+    if _TY_O not in s:
+        return None
+    out = []
+    i = 0
+    n = len(s)
+    while i < n:
+        p = s.find(_TY_O, i)
+        if p < 0:
+            out.append(esc(s[i:]))
+            break
+        out.append(esc(s[i:p]))
+        q = s.find(_TY_C, p)
+        if q < 0:
+            out.append(esc(s[p:]))
+            break
+        try:
+            idx = int(s[p + 1:q])
+        except ValueError:
+            out.append(esc(s[p:q + 1]))
+            i = q + 1
+            continue
+        if 0 <= idx < len(_ty_calls):
+            # baseline 45%：让图形中心对齐文字中线。不写的话 box 默认把
+            # 底边贴基线，16mm 的分子整个悬在文字上方，顶开上一行。
+            out.append("#box(baseline: 45%)[" + _ty_inline_fit(_ty_calls[idx]) + "]")
+        i = q + 1
+    return "".join(out)
+
+
+def _ty_solo(s):
+    """整段就一个白名单调用时返回调用原文，否则 None。"""
+    st = s.strip()
+    if not st.startswith(_TY_O):
+        return None
+    segs = []
+    i = 0
+    n = len(st)
+    while i < n:
+        p = st.find(_TY_O, i)
+        if p < 0:
+            if st[i:].strip():
+                return None
+            break
+        if st[i:p].strip():
+            return None
+        q = st.find(_TY_C, p)
+        if q < 0:
+            return None
+        try:
+            segs.append(int(st[p + 1:q]))
+        except ValueError:
+            return None
+        i = q + 1
+    if len(segs) != 1:
+        return None
+    idx = segs[0]
+    if 0 <= idx < len(_ty_calls):
+        return _ty_calls[idx]
+    return None
+
+
+def _ty_warn(md):
+    """找「长得像调用但不在白名单」的片段，逐名字告警一次。"""
+    def _one(ln):
+        if "#" not in ln:
+            return ln
+        for mm in _re.finditer(r"#([A-Za-z][A-Za-z0-9_\-.]*)(?=\(|\[)", ln):
+            nm = mm.group(1)
+            if nm in _TY_WHITELIST or nm in _ty_warned:
+                continue
+            _ty_warned.add(nm)
+            WARNINGS.append(
+                "正文里的 #%s 不是预置学科图形，已按字面文本输出"
+                "（要写 Typst 代码请用 ::: draw）" % nm)
+        return ln
+    _ty_fence_walk(md, _one)
+
+
 def esc(t):
     # 先按普通文本转义，再把占位符换成 Typst 代码
     # （顺序反了的话，_CHK_* 里的 # 会被转义成 \#，整段变成字面量）
@@ -257,6 +523,7 @@ def _fix_hr(md):
 
 
 def preprocess(md):
+    _ty_warned.clear()
     md = _fix_hr(md)
     # ============================================================
     # ::: draw / ::: typst 块保护。必须先于下面「给 Markdown 标题补空格」
@@ -270,6 +537,10 @@ def preprocess(md):
         return chr(0xE002) + str(len(_draws) - 1) + chr(0xE003)
     md = _re.sub(r"(?ms)^:::\s*(?:draw|typst)[ \t]*\n(.*?)^:::[ \t]*$",
                  _stash_draw, md)
+    # 正文里的学科图形调用：整段暂存成 PUA 占位符，不让 pandoc 把参数里的
+    # 空格切碎（#mol(width:26mm)[H2O] 会被拆成多个 Str，行内就拼不回去了）。
+    # 必须在「给标题补空格」正则之前，否则 #mol3d[NH3] 会被插空格变标题。
+    md = _ty_stash_all(md)
     # ============================================================
     # HTML 组件块保护。
     # PANDOC_FROM 带 fenced_divs，<div class="kpis"> 会被解析成 Div 块而不是
@@ -334,7 +605,6 @@ def preprocess(md):
         return chr(0xE000) + str(len(_traw) - 1) + chr(0xE001)
     md = _re.sub(r"(?ms)^```\{=(typst|typ)\}[ \t]*\n(.*?)^```[ \t]*$",
                  _stash, md)
-    md = _re.sub(r"(?m)^(#{1,6})([^\s#])", lambda mm: mm.group(1) + " " + mm.group(2), md)
     # 还原原始块（此时标题正则已经跑完）
     def _unstash(mm):
         i = int(mm.group(1))
@@ -397,6 +667,9 @@ def preprocess(md):
         return (chr(10) + "::: {.draw}" + chr(10) + chr(10) + "```{=typst}"
                 + chr(10) + _code.rstrip() + chr(10) + "```" + chr(10) + chr(10)
                 + ":::" + chr(10))
+    # 白名单外、但长得像调用的片段：点名告警，否则用户以为图没渲出来。
+    # 只扫 res（draw 块此时还是占位符，扫不到里面的 #box/#block）。
+    _ty_warn(res)
     res = _re.sub(chr(0xE002) + r"(\d+)" + chr(0xE003), _unstash_draw, res)
     # fenced div 内部：heading 前必须有空行，否则 pandoc 把它当续行文本
     _l2 = res.split("\n")
@@ -620,7 +893,15 @@ class R:
         c = n.get("c")
 
         if t == "Para":
-            self.o.append(self.ins(c) + "\n\n")
+            # 整段只有一个学科图形调用（行首 #mol3d[NH3] 这类）：
+            # 行内 box 会把它挤在基线附近，改用 block 给它上下呼吸空间。
+            _solo = None
+            if len(c) == 1 and isinstance(c[0], dict) and c[0].get("t") == "Str":
+                _solo = _ty_solo(c[0].get("c") or "")
+            if _solo:
+                self.o.append("#block(above: 9pt, below: 9pt)[" + _solo + "]" + "\n\n")
+            else:
+                self.o.append(self.ins(c) + "\n\n")
         elif t == "Plain":
             self.o.append(self.ins(c) + "\n")
         elif t == "Header":
@@ -2883,7 +3164,8 @@ class R:
         c = n.get("c")
 
         if t == "Str":
-            return esc(c)
+            _r = _ty_restore(c)
+            return esc(c) if _r is None else _r
         if t == "Space":
             return " "
         if t == "SoftBreak":
