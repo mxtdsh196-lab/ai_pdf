@@ -203,6 +203,63 @@ def _overlaps(a, b):
     return x > 0.5 and y > 0.5
 
 
+# 位图在字符画里的亮度档：从暗到亮。用 block 字符比 ASCII 密度梯度更稳——
+# 不同终端里 # % 的密度差异很大，块字符相对均匀。
+_IMG_RAMP = "▓▒░"   # ▓ ▒ ░
+# 位图边框/填充标记。不能用 #：Markdown 渲染时会被当标题。用 ! 醒目且安全。
+_IMG_CH = "!"
+
+
+def _img_luma(p, rect, nx, ny):
+    """把 rect 这块区域渲染成 nx×ny 的灰度网格，返回 [row][col] 亮度 0~255。
+    用渲染而不是读原始像素：PDF 里可能是 inline image、JPX、带 SMask、
+    或经过 transform 缩放，直接读 XObject 像素经常拿不到（实测 get_images 返回 0）。
+    渲染走的是最终显示结果，任何编码都能拿到。实测 2ms/张。
+    """
+    nx = max(1, int(nx))
+    ny = max(1, int(ny))
+    w = max(rect.width, 0.01)
+    h = max(rect.height, 0.01)
+    m = pymupdf.Matrix(nx / w, ny / h)
+    try:
+        pix = p.get_pixmap(matrix=m, clip=rect, colorspace=pymupdf.csGRAY)
+    except Exception:
+        return None
+    if not pix.width or not pix.height:
+        return None
+    s = pix.samples
+    st = pix.stride
+    grid = []
+    for y in range(min(ny, pix.height)):
+        row = []
+        base = y * st
+        for x in range(min(nx, pix.width)):
+            row.append(s[base + x] if base + x < len(s) else 255)
+        grid.append(row)
+    return grid
+
+
+# 位图分档数（含最亮档）
+_IMG_BANDS = 3
+
+
+def _img_cell(lum, lo, hi):
+    """单格亮度 → 字符。lo/hi 是这张图自身的亮度范围。
+
+    必须用「图内相对亮度」而不是绝对阈值：实测一张平均亮度 239 的浅色照片，
+    用绝对阈值（>=200 就归最亮档）会被整张归成同一个字符，看不出任何内容。
+    按图内 min~max 归一化，才能保证暗部/亮部都有区分度。
+    """
+    span = max(1.0, float(hi - lo))
+    v = (lum - lo) / span                      # 0=最暗 1=最亮
+    k = int(v * _IMG_BANDS)
+    if k < 0:
+        k = 0
+    if k >= _IMG_BANDS:
+        k = _IMG_BANDS - 1
+    return _IMG_RAMP[k]
+
+
 def art(p, cols=72):
     """字符画：形状画框，文字叠真字。全角字符按 2 列占位。"""
     shapes, texts, pw, ph = collect(p)
@@ -225,16 +282,86 @@ def art(p, cols=72):
                     g[y][x + 1] = ''      # 占位，不覆盖
             x += w
 
+    # 位图占用的格子：后面的形状不能覆盖，否则整页 shade 的填充字符会把
+    # 位图梯度吃掉（实测一份整页照片被画成一片 . 和 *）。
+    img_cells = set()
+
     def box(rr, edge, fillch=None):
         x0 = max(0, int(rr.x0 / sw)); x1 = min(cols - 1, int(rr.x1 / sw))
         y0 = max(0, int(rr.y0 / sh)); y1 = min(rows - 1, int(rr.y1 / sh))
         for y in range(y0, y1 + 1):
             for x in range(x0, x1 + 1):
+                if (y, x) in img_cells:
+                    continue
                 if y in (y0, y1) or x in (x0, x1):
                     if g[y][x] == ' ':
                         g[y][x] = edge
                 elif fillch and g[y][x] == ' ':
                     g[y][x] = fillch
+
+    # ── 位图：必须画在形状之前，否则会被整页渐变底色（shade 铺满全页）盖掉。
+    # 原来 art() 只画 shapes + texts，位图完全不可见：实测一份带 3D 分子图的
+    # PDF，字符画里那块 68x68pt 区域是空白；整页照片拼贴则被 shade 画成一整片
+    # "*" 和 "."，看不出是图，也无法与渐变区分。
+    try:
+        _infos = p.get_image_info()
+    except Exception:
+        _infos = []
+    _imgs = []
+    for _ii in _infos:
+        _r = pymupdf.Rect(_ii['bbox'])
+        if _r.is_empty or _r.width < 2 or _r.height < 2:
+            continue
+        _imgs.append((_r, _ii))
+    # 同一张图会被 PyMuPDF 重复报（实测一张报 4 次），按几何去重
+    _uniq = []
+    for _r, _ii in _imgs:
+        if any(abs(_r.x0 - u.x0) < 0.5 and abs(_r.y0 - u.y0) < 0.5
+               and abs(_r.width - u.width) < 0.5 and abs(_r.height - u.height) < 0.5
+               for u, _ in _uniq):
+            continue
+        _uniq.append((_r, _ii))
+    for _idx, (_r, _ii) in enumerate(_uniq):
+        _x0 = max(0, int(_r.x0 / sw)); _x1 = min(cols - 1, int(_r.x1 / sw))
+        _y0 = max(0, int(_r.y0 / sh)); _y1 = min(rows - 1, int(_r.y1 / sh))
+        if _x1 < _x0 or _y1 < _y0:
+            continue
+        _cw_ = _x1 - _x0 + 1
+        _ch_ = _y1 - _y0 + 1
+        _area = _r.width * _r.height / max(1.0, pw * ph)
+        # 大图内部用亮度梯度，小图（<3x3 格）直接实心
+        _style = "ramp" if (_cw_ >= 3 and _ch_ >= 3 and _area >= 0.02) else "solid"
+        _grid = _img_luma(p, _r, _cw_, _ch_) if _style == "ramp" else None
+        _lo = _hi = None
+        if _grid:
+            _flat = [v for row in _grid for v in row]
+            if _flat:
+                _lo = min(_flat)
+                _hi = max(_flat)
+        for _yy in range(_y0, _y1 + 1):
+            for _xx in range(_x0, _x1 + 1):
+                img_cells.add((_yy, _xx))
+                _edge = (_yy in (_y0, _y1)) or (_xx in (_x0, _x1))
+                if _edge:
+                    g[_yy][_xx] = _IMG_CH
+                elif _grid is not None:
+                    _gy = _yy - _y0
+                    _gx = _xx - _x0
+                    if _gy < len(_grid) and _gx < len(_grid[_gy]):
+                        g[_yy][_xx] = _img_cell(_grid[_gy][_gx], _lo, _hi)
+                    else:
+                        g[_yy][_xx] = _IMG_CH
+                else:
+                    g[_yy][_xx] = _IMG_CH
+        # 中心打序号，多图时能对上元素清单
+        _mx = (_x0 + _x1) // 2
+        _my = (_y0 + _y1) // 2
+        _tag = "%d" % (_idx + 1)
+        if _cw_ >= len(_tag) + 2 and _ch_ >= 3:
+            _tx = _mx - len(_tag) // 2
+            for _k, _c in enumerate(_tag):
+                if 0 <= _tx + _k < cols and 0 <= _my < rows:
+                    g[_my][_tx + _k] = _c
 
     # 大块先画，小块后画，避免小卡片被整页底色盖掉轮廓
     for s in sorted(shapes, key=lambda s: -(s['rect'].width * s['rect'].height)):
@@ -253,6 +380,19 @@ def art(p, cols=72):
         put_text(cx, cy, t['text'], limit=min(cols, lim))
 
     return '\n'.join(''.join(r0) for r0 in g)
+
+
+def _luma(hexcolor):
+    """#RRGGBB → 0~255 亮度（BT.601 权重）。解析失败返回 None。"""
+    if not hexcolor or len(hexcolor) != 7 or not hexcolor.startswith("#"):
+        return None
+    try:
+        r = int(hexcolor[1:3], 16)
+        g = int(hexcolor[3:5], 16)
+        b = int(hexcolor[5:7], 16)
+    except ValueError:
+        return None
+    return (r * 299 + g * 587 + b * 114) // 1000
 
 
 def effects(p):
@@ -289,26 +429,72 @@ def effects(p):
         out.append({'kind': 'image', 'rect': _r,
                     'detail': '内嵌位图 %dx%d %s（噪点纹理/栅格化磨砂多为此类）' % (_w, _h, _ext)})
 
-    # --- 阴影：两个近似同尺寸块，一个偏移且颜色更深 ---
-    # 实测 typst 的 shadowed 是「外扩一圈的底色块」+「卡片块」，
-    # 两者宽高只差 spread/depth。判据不能要求颜色不同（浅色阴影几乎同色），
-    # 只看几何：宽高大 0.5~6pt 且右下都外扩。
+    # --- 阴影：恰好两个近似同尺寸的块，一个大一圈 ---
+    # 实测 typst 的 shadowed 是「外扩一圈的底色块」+「卡片块」，两者宽高
+    # 只差 spread/depth（典型 0.6~2.5pt），且左下同起点。
+    #
+    # ★ 不能只看几何！球体渐变着色（#mol 的球、#atom 的电子层）在 PDF 里是
+    #   几十个同心圆，每层只小 0.3pt、x0/y0 同步微移，会完全命中「大一圈 +
+    #   左下近似同点」。实测一个分子模型被报 255 条假 shadow。
+    #   真正的判据是「数量」：投影恰好一对，渐变是 N 个嵌套层。
+    #   所以先把所有「像外扩块」的候选按外接矩形聚类，簇内元素 >4 的判为
+    #   渐变/分层着色，不报 shadow。
+    _cand = []
     for a in fills:
+        ra = a['rect']
         for b in fills:
             if a is b:
                 continue
-            ra, rb = a['rect'], b['rect']
+            rb = b['rect']
             dw = ra.width - rb.width
             dh = ra.height - rb.height
             if not (0.4 < dw <= 16 and 0.4 < dh <= 16):
                 continue
+            # 尺寸下限：投影是给「卡片/块」加的，外扩层至少要 8pt 见方。
+            # 实测残留假阳性都是 1.6~2.1pt 的小球体渐变（分子里的 H 原子），
+            # 那么小的东西不会带投影。
+            if ra.width < 8 or ra.height < 8:
+                continue
             # 外扩块应该左下同起点、右下更大
             if abs(ra.x0 - rb.x0) > 1.5 or abs(ra.y0 - rb.y0) > 1.5:
                 continue
-            out.append({'kind': 'shadow', 'rect': ra,
-                        'detail': '投影层外扩 %.1f×%.1fpt  阴影色=%s 卡色=%s'
-                                  % (dw, dh, a['fill'], b['fill'])})
-            break   # 只退出内层：外层继续找下一张卡，否则多卡只报第一条
+            # 同尺寸比例：真投影两块尺寸接近（面积比 >0.55）；
+            # 球体渐变的同心圆从大到小差很多，外圈比内圈大好几倍
+            _aa = max(1.0, ra.width * ra.height)
+            _ab = max(1.0, rb.width * rb.height)
+            if min(_aa, _ab) / max(_aa, _ab) < 0.55:
+                continue
+            # 颜色判据：真投影的「外扩层」是阴影，必须比卡片层暗。
+            # 实测残留假阳性里最常见的是「两块同色」（球体边缘同色环），
+            # 同色不可能是投影——投影就是靠暗色偏移层做出来的。
+            _la = _luma(a['fill'])
+            _lb = _luma(b['fill'])
+            if _la is None or _lb is None:
+                continue
+            if _la >= _lb - 2:      # 外扩层不比卡片暗，就不是投影
+                continue
+            _cand.append((ra, rb, dw, dh, a['fill'], b['fill']))
+
+    # 按「外扩块」的位置聚类：同一个球/同一张卡的所有候选会落在同一小区域
+    _groups = []
+    for _c in _cand:
+        _r = _c[0]
+        for _g in _groups:
+            _gr = _g[0][0]
+            if abs(_r.x0 - _gr.x0) < 3 and abs(_r.y0 - _gr.y0) < 3                     and abs(_r.width - _gr.width) < 3:
+                _g.append(_c)
+                break
+        else:
+            _groups.append([_c])
+
+    for _g in _groups:
+        # 一层渐变/分层着色会凑出 >4 个候选；真投影只有 1 个
+        if len(_g) > 4:
+            continue
+        ra, rb, dw, dh, fa, fb = _g[0]
+        out.append({'kind': 'shadow', 'rect': ra,
+                    'detail': '投影层外扩 %.1f×%.1fpt  阴影色=%s 卡色=%s'
+                              % (dw, dh, fa, fb)})
 
     # --- 磨砂 / 泛光：靠 opacity 判 ---
     for d in p.get_drawings():
