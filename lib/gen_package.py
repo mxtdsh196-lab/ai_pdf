@@ -386,7 +386,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.5.25',
+ 'version': '2.5.33',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
