@@ -471,7 +471,20 @@ def effects(p):
             _lb = _luma(b['fill'])
             if _la is None or _lb is None:
                 continue
-            if _la >= _lb - 2:      # 外扩层不比卡片暗，就不是投影
+            # ── 几何判据：真投影与外扩块的左上角完全重合 ──
+            # 实测（2026-12-13，60mm 球体 vs shadowed 卡片）：
+            #   真投影  dx0= 0.000  dy0= 0.000   ← 精确重合
+            #   球体层  dx0=-0.214  dy0=-0.214
+            #           dx0=-0.321  dy0=-0.321  ← 同步内缩，且是负值
+            # 同心圆的 x0/y0 一起往内退（负），投影完全不动。
+            # 只靠亮度挡不住：大球相邻层实测差 12~25 级，小球才 3 级。
+            _dx0 = ra.x0 - rb.x0
+            _dy0 = ra.y0 - rb.y0
+            if abs(_dx0) > 0.12 or abs(_dy0) > 0.12:
+                continue                 # 左上角没对齐 → 同心层，不是投影
+            # 亮度：投影层必须比卡片层暗（只要暗就行，几何判据已经拦干净）
+            if _la >= _lb:
+                continue
                 continue
             _cand.append((ra, rb, dw, dh, a['fill'], b['fill']))
 
