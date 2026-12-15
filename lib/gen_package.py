@@ -91,6 +91,7 @@ PARAMS = [
  ('cover', '是否生成封面页：true/false(默认)', False),
  ('font_dir', '额外字体目录，多个用 : 分隔。默认已包含内置字体库，一般不用填', False),
  ('extra_typst', '追加原生 Typst代码（高级逃生口，默认不用）', False),
+ ('img_width', '图片默认宽度（不写 {width=...} 的图都用它）。如 70% / 12cm / 80mm；默认 100%（满版心）。单独某张图可用 {width=...} 覆盖', False),
 ]
 
 COMPONENTS = (
@@ -134,18 +135,26 @@ COMPONENTS = (
  '::: fx wave amp=8 color=EEF2F9 （波浪分割线：amp=波幅 1~40）'
  '::: curve M10,70 C60,20 140,95 270,30 （自定义曲线，写 SVG path，可加 color=BE123C width=3）'
  '阴影程度：::: cards2 style=shadow sh-depth=2.5pt sh-spread=1.5pt sh-tint=dark （sh-depth=向下偏移 0.5~12pt；sh-spread=右下外扩 0~8pt；sh-tint=light|mid|dark 或 6 位十六进制）'
+ '【图片尺寸】![alt](path){width=50%} ——属性写在图片后面的大括号里。'
+ '  支持：{width=50%} 百分比；{width=8cm} 绝对长度（cm/mm/pt）；{height=3cm} 只给高度（宽度按比例）；{width=6cm height=2cm} 两个都写。'
+ '  写错或写了不认识的属性（如 {width=abc} / {foo=1}）会在 warnings 里点名，不会静默失效。'
+ '  ★整份文档的默认图宽用 make_pdf 的 img_width 参数（如 img_width=70%），不必逐图写；单张图的 {width=...} 优先于 img_width。'
+ '  HTML 的 <img src=... width="200"> 也认，裸数字按 px 转（200 ≈ 150pt）。'
  '【行内颜色】[文字]{color=danger} 语义色；[文字]{color=#BE123C} 指定十六进制；[文字]{gradient=true} 渐变字。'
  '::: pagebreak （强制分页，空内容）'
  '::: toc （自动目录，空内容）'
- '【表格不拆分】默认表格可跨页（长表不丢行，表头自动重复）。小表想整块不拆，用 fenced div 包住它（等价写法 nobreak）：'
- '  写法：单独一行 ::: keeptable，空一行，写表格，空一行，再单独一行 :::。当页放不下时整表挪到下一页。'
+ '【整块不拆页】默认内容可以跨页。想让一块东西整块挪下一页，用 fenced div 包住它：'
+ '  写法：单独一行 ::: keep，空一行，写内容（段落/列表/表格/公式/图都行），空一行，再单独一行 :::。'
+ '  别名：nobreak / no-break / keep-together / keeptable（只给表格用也行）。'
+ '  ★块超过一页时会被压成文字重叠（比跨页难读）。工具会按估算高度报警，看到警告就去掉 keep 或拆两块。'
   '  ★别包超过一页的长表（约 24 行以上）：单页放不下时，放不下的行会被压成文字重叠，比跨页难读得多。工具会报警。'
  '【多栏/并排版面】不要从头到尾都竖着通下来。需要并排用这些：'
  '  ::: side2 … :::  等宽两栏；::: side3 … ::: 三等分'
  '  ::: side21 … ::: 宽左窄右 2:1，适合「正文 + 旁注」或「文字 + 图」'
  '  ::: side12 … :::  窄左宽右 1:2，适合「要点 + 推导」；side31 / side13 更极端 3:1'
  '  ::: twocol … :::  正文双栏流（报纸式），不靠标题切分；★实测 500 字以下只会排一栏，800 字左右才真正分成两栏，想稳定双栏就写够 800 字以上'
- '  写法：::: side2 里用两个 ### 小标题分列，每个标题下面的内容成一列。少于两个会退化成普通段落并报警。'
+ '  写法 A（默认）：::: side2 里用两个 ### 小标题分列，每个标题下面的内容成一列。少于两个会退化成普通段落并报警。'
+ '  写法 B：::: side2 sep=--- ——用单独一行的 --- 当分列符。两边不需要小标题时用这个（左知识点/右例题），不会把正文里的小标题吞成栏头。'
  '  ★排版节奏：讲义/教材正文優先纯文字 + 编号 + 行间公式；callout 色块连续别超过 2 个，否则整页变彩色斑马线、留白很多但没信息量。'
  '''
 ''' + collage_doc.COLLAGE_DOC + '''
@@ -386,7 +395,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.6.0',
+ 'version': '2.7.0',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
