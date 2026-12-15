@@ -81,7 +81,7 @@ cd lib && python3 core.py build '{"md_file":"a.md","out":"a.pdf","theme":"report
 ```
 lib/
 ├── core.py         1687 行  Typst 后端：cfg / 封面 / 编译 / 24 个 PDF 命令
-├── md2typst.py     3325 行  Markdown → Typst（pandoc JSON AST）
+├── md2typst.py     3576 行  Markdown → Typst（pandoc JSON AST）
 ├── theme2.typ      1630 行  主题引擎：页面 / 标题 / 组件 / 幻灯片 / 学科图形
 ├── gen_package.py   969 行  打包器（base64 内嵌 → 单文件 js）
 ├── pdfxray.py       864 行  PDF 反向解析：字符画（含位图明暗）/ 可疑项 / 特效清单
