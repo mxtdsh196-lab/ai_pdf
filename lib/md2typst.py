@@ -1102,6 +1102,9 @@ def _side_render(rd, inner, n, cols=None, sep=None):
         rd.o.append("#block(above: 6pt, below: 6pt)[\n%s\n]\n\n" % sub.out().strip())
         return
     parts = []
+    if len(chunks) > 6:
+        WARNINGS.append(
+            "::: side 只排到第 6 列（共 %d 列），后面的列已丢弃" % len(chunks))
     for ch in chunks[:6]:
         sub = R()
         sub.render(ch)
@@ -2882,6 +2885,21 @@ class R:
             # 正文双栏流（报纸式，不靠 ### 切分）
             _sub = R()
             _sub.render(inner)
+            # 实测 500 字以下只会排一栏（800 字左右才真正分两栏）——
+            # 内容少时不报错，用户会以为双栏坏了。直接点名。
+            _plain_n = 0
+            try:
+                for _b in (inner or []):
+                    if isinstance(_b, dict) and _b.get("t") in ("Para", "Plain") and isinstance(_b.get("c"), list):
+                        for _it in _b["c"]:
+                            if isinstance(_it, dict) and _it.get("t") == "Str":
+                                _plain_n += len(str(_it.get("c") or ""))
+            except Exception:
+                pass
+            if _plain_n and _plain_n < 400:
+                WARNINGS.append(
+                    "::: twocol 里纯文本只估到 %d 字：实测 500 字以下只会排一栏（要 800 字左右才真正分两栏）。"
+                    "想稳定双栏就多写点，或改用 side2 并排。" % _plain_n)
             self.o.append("#block(above: 8pt, below: 8pt)[\n#columns(2)[\n%s\n]\n]\n\n" % _sub.out().strip())
         elif name in ("no-break", "nobreak", "keep", "keep-together", "keeptable", "keep-table", "table-keep", "tbl-keep"):
             # keeptable 只适合能放进一页的表格。超长表格整表不拆时，
@@ -3489,6 +3507,14 @@ class R:
             for _cl in cls:
                 if _cl.startswith("f-") and not _fam:
                     _fam = _cl[2:].replace("-", " ")
+            # 未知 key 会静默失效，必须告警——用户写了 {foo=bar} 会以为生效了
+            _KNOWN_SPAN = ("font", "data-font", "weight", "data-weight",
+                              "size", "data-size", "color", "data-color",
+                              "gradient", "data-gradient")
+            for _k in kvs:
+                if _k not in _KNOWN_SPAN:
+                    WARNINGS.append(
+                        "行内属性 {%s=%s} 不受支持，已忽略（可用：font / size / color / weight / gradient）" % (_k, str(kvs[_k])[:20]))
             _grad = kvs.get("gradient") or kvs.get("data-gradient")
             if _grad is not None and str(_grad).lower() not in ("false", "0", "no"):
                 body = "#grad-text[%s]" % body
