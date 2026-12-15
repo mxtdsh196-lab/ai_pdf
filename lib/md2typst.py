@@ -36,13 +36,22 @@ TASK_MARKS = ("\u2610", "\u2612", "\u2611")
 WARNINGS = []
 # 由 core.py 在转换前设置：版心（可排版区域）尺寸，单位 mm。
 # 主要给 collage 用：画布不能超过版心，否则向右/下溢出页边。
-CTX = {"content_w": None, "content_h": None, "margin_x": None, "margin_y": None}
+CTX = {"content_w": None, "content_h": None, "margin_x": None, "margin_y": None, "img_width": None}
 
 def set_ctx(**kw):
     """core.py 把页面尺寸/边距告诉我，collage 才能算出真正的可用宽度。"""
     for k in ("content_w", "content_h", "margin_x", "margin_y"):
         if k in kw and kw[k] is not None:
             CTX[k] = float(kw[k])
+    # 图片默认宽度（不写 {width=...} 的图都用它）。必须在循环外——
+    # 之前写进循环里，内容被 content_w 的条件门住了，单独传 img_width 不生效。
+    if "img_width" in kw and kw["img_width"]:
+        _iw = str(kw["img_width"]).strip()
+        if _img_dim(_iw) is None:
+            WARNINGS.append(
+                "img_width=%s 无法识别为长度（支持 70%%、12cm、80pt），已按 100%% 处理" % _iw[:20])
+        else:
+            CTX["img_width"] = _iw
 
 TYPST_MATH_FUNCS = set((
     # texmath 实际输出名（不是 LaTeX 原名）：\vec -> arrow，\bar -> overline
@@ -456,6 +465,197 @@ def _ty_warn(md):
     _ty_fence_walk(md, _one)
 
 
+# ============ 图片尺寸属性（P0） ============
+# Markdown 写法：![alt](path){width=50%} / {width=8cm} / {height=4cm}
+# pandoc 把 {k=v} 放进 Image 节点的 attr[2]（key-value 列表）。
+# 以前 Image 分支只看 url，属性被整个忽略而且不报错，用户会以为已生效。
+_IMG_ATTR_KEYS = frozenset([
+    "width", "height", "w", "h", "scale",
+    "data-width", "data-height",
+])
+
+
+def _est_blocks_height(blocks, content_w_mm=None, base_pt=11.0):
+    """粗估一段 blocks 渲染出来有多高（单位 pt）。只拿来判断「会不会超一页」
+    和「会不会压成重叠」，不追求准。没有尺寸信息就返回 None。
+
+    估算规则（实测校准过的粗略值）：
+      - 段落：字数 / 每行字数 * 行高(1.7倍字号) * 10pt + 段落间距
+      - 表格：行数 * 每行 18pt + 表头 20pt
+      - 标题：一级 30pt，二级 24pt，三级 20pt
+      - 列表：每项 1.7 * 字号 + 间距
+      - 图：默认 高度按 16:9 粗估
+    """
+    if content_w_mm is None:
+        return None
+    cw_pt = float(content_w_mm) * 72.0 / 25.4
+    if cw_pt <= 10:
+        return None
+    line_h = base_pt * 1.7
+    # 每个汉字约等于一个字号宽，西文约一半；按 0.85 折中
+    per_line = max(8, int(cw_pt / (base_pt * 0.85)))
+
+    def _text_len(inlines):
+        n = 0
+        for it in (inlines or []):
+            if not isinstance(it, dict):
+                continue
+            t = it.get('t')
+            c = it.get('c')
+            if t == 'Str' and isinstance(c, str):
+                n += len(c)
+            elif t in ('Emph', 'Strong', 'Strikeout', 'Underline', 'Superscript', 'Subscript'):
+                n += _text_len(c)
+            elif t == 'Code' and isinstance(c, list):
+                n += len(str(c[1]))
+        return n
+
+    total = 0.0
+    for b in (blocks or []):
+        if not isinstance(b, dict):
+            continue
+        t = b.get('t')
+        c = b.get('c')
+        try:
+            if t in ('Para', 'Plain'):
+                n = _text_len(c)
+                lines = max(1, (n + per_line - 1) // per_line)
+                total += lines * line_h + 10
+            elif t == 'Header':
+                lv = c[0] if isinstance(c, list) and c else 2
+                total += {1: 34.0, 2: 28.0, 3: 24.0, 4: 22.0}.get(int(lv), 22.0)
+            elif t == 'Table':
+                cc = c[3][1] if (c and len(c) > 3 and c[3] and len(c[3]) > 1) else []
+                rows = len(cc)
+                for body in (c[4] if c and len(c) > 4 else []):
+                    rows += len(body[3])
+                total += rows * 18.0 + 20.0
+            elif t in ('BulletList', 'OrderedList'):
+                items = c if t == 'BulletList' else (c[1] if c else [])
+                for it in (items or []):
+                    n = _text_len(it[0].get('c') if isinstance(it, list) and it and isinstance(it[0], dict) else [])
+                    total += max(1, (n + per_line - 1) // per_line) * line_h + 6
+            elif t in ('CodeBlock',):
+                code = str(c[1]) if c and len(c) > 1 else ''
+                total += max(1, code.count(chr(10)) + 1) * 14.0 + 16
+            elif t == 'BlockQuote':
+                h = _est_blocks_height(c, content_w_mm, base_pt)
+                total += (h or 40.0) + 16
+            elif t == 'Figure':
+                h = _est_blocks_height(c[2] if len(c) > 2 else [], content_w_mm, base_pt)
+                total += (h or 0) + 40.0
+            elif t == 'Div':
+                h = _est_blocks_height(c[1] if len(c) > 1 else [], content_w_mm, base_pt)
+                total += (h or 40.0)
+            elif t == 'HorizontalRule':
+                total += 12.0
+            else:
+                total += 20.0
+        except Exception:
+            total += 20.0
+    return total
+
+
+
+def _img_attrs(attr):
+    """从 pandoc Attr 里取出所有 key-value。解析失败返回空 dict。"""
+    out = {}
+    try:
+        for k, v in (attr[2] if len(attr) > 2 else []):
+            out[str(k).lower()] = str(v)
+    except Exception:
+        pass
+    return out
+
+
+def _img_dim(val):
+    """把 width/height 的值转成 Typst 长度写法。失败返回 None。
+    支持：50% / 8cm / 8 mm / 80pt / 0.7（<=1 当比例）。
+    """
+    if val is None:
+        return None
+    s = str(val).strip().lower()
+    if not s:
+        return None
+    m = re.match(r"^([0-9]*[.]?[0-9]+)\s*(%|mm|cm|pt|em|in)$", s)
+    if m:
+        return "%s%s" % (m.group(1), m.group(2))
+    if re.match(r"^[0-9]*[.]?[0-9]+$", s):
+        v = float(s)
+        if v <= 1.0:
+            return "%d%%" % int(round(v * 100))
+        return "%spt" % s
+    return None
+
+
+def _img_tag(url, attr):
+    """根据属性生成 #image(...)。无属性时保持原行为（width: 100%）。"""
+    kvs = _img_attrs(attr) if attr else {}
+    w = None
+    h = None
+    for k in ("width", "w", "data-width"):
+        if k in kvs:
+            w = _img_dim(kvs[k])
+            if w is None and kvs[k].strip():
+                WARNINGS.append(
+                    "图片属性 %s=%s 无法识别为长度（支持 50%%、8cm、80pt、0.5），已忽略" % (k, kvs[k][:20]))
+            break
+    for k in ("height", "h", "data-height"):
+        if k in kvs:
+            h = _img_dim(kvs[k])
+            if h is None and kvs[k].strip():
+                WARNINGS.append(
+                    "图片属性 %s=%s 无法识别为长度，已忽略" % (k, kvs[k][:20]))
+            break
+    if "scale" in kvs:
+        sc = _img_dim(kvs["scale"])
+        if sc and not w:
+            w = sc
+    for k in kvs:
+        if k not in _IMG_ATTR_KEYS:
+            WARNINGS.append("图片属性 %s 不受支持，已忽略（可用：width / height / scale）" % k)
+    if w and h:
+        return "#image(%s, width: %s, height: %s, fit: \"contain\")\n" % (q(url), w, h)
+    if w:
+        return "#image(%s, width: %s)\n" % (q(url), w)
+    if h:
+        return "#image(%s, height: %s)\n" % (q(url), h)
+    d = CTX.get("img_width") or "100%"
+    return "#image(%s, width: %s)\n" % (q(url), d)
+
+
+
+def _html_img(src_tag):
+    """把 HTML 的 <img src=... width=... height=...> 转成 Typst #image。
+    以前的 RawInline 分支对 html 只认 <br>，其它全部返回空串——
+    所以 <img> 静默消失，图没了也不报错。
+    """
+    s = str(src_tag)
+    m = re.search(r'src\s*=\s*[\"]?([^\"\s>]+)[\"]?', s, re.I)
+    if not m:
+        WARNINGS.append('HTML <img> 没有 src，已忽略')
+        return ''
+    url = m.group(1)
+    attrs = []
+    for am in re.finditer(r'(width|height|style)\s*=\s*[\"]?([^\"\s>]+)[\"]?', s, re.I):
+        k = am.group(1).lower()
+        v = am.group(2).strip()
+        if k == 'style':
+            for sm in re.finditer(r'(width|height)\s*:\s*([^;]+)', v, re.I):
+                attrs.append((sm.group(1).lower(), sm.group(2).strip()))
+        else:
+            attrs.append((k, v))
+    fixed = []
+    for k, v in attrs:
+        if re.match(r'^[0-9]*[.]?[0-9]+$', v):
+            v2 = '%spt' % round(float(v) * 0.75, 1)
+        else:
+            v2 = v
+        fixed.append((k, v2))
+    return _img_tag(url, ['', [], fixed])
+
+
+
 def esc(t):
     # 先按普通文本转义，再把占位符换成 Typst 代码
     # （顺序反了的话，_CHK_* 里的 # 会被转义成 \#，整段变成字面量）
@@ -840,26 +1040,63 @@ def _trim(inlines):
     return a
 
 
-def _side_render(rd, inner, n, cols=None):
+def _side_render(rd, inner, n, cols=None, sep=None):
     """并排容器：按 ### 标题切成列。
     pandoc 的嵌套 fenced div 不可靠（实测内层 Div 被忽略），
     所以用标题做分列隔断符。
+
+    ★ sep="---" 时改成按分隔符切：一句独占一行的 --- 把内容切成列。
+    这是给「左边知识点、右边例题」这类场景用的：两边不一定各有标题，
+    用 ### 切会把普通小标题吞掉变成列头（表现为重复/空白标题）。
     """
     chunks = []
     cur = []
-    for b in (inner or []):
-        if isinstance(b, dict) and b.get("t") == "Header":
-            if cur:
-                chunks.append(cur)
-            cur = [{"t": "Para", "c": [{"t": "Strong", "c": (b.get("c") or [None, None, []])[2]}]}]
-        else:
-            cur.append(b)
-    if cur:
-        chunks.append(cur)
+    if sep:
+        # 按分隔符切列：Paragraph 里只有一条 Str 等于 sep 的就算分隔行
+        # （pandoc 把单独一行的 --- 当 HorizontalRule，但如果被转义/
+        # 写成别的字，会变成只有一个 Str 的 Para）。两种都认。
+        for b in (inner or []):
+            if not isinstance(b, dict):
+                cur.append(b)
+                continue
+            _bt = b.get("t")
+            _is_sep = False
+            if _bt == "HorizontalRule":
+                _is_sep = (sep in ("---", "***", "___"))
+            elif _bt in ("Para", "Plain"):
+                _cc = b.get("c") or []
+                if len(_cc) == 1 and isinstance(_cc[0], dict) and _cc[0].get("t") == "Str":
+                    if _cc[0].get("c", "").strip() == sep:
+                        _is_sep = True
+            if _is_sep:
+                if cur:
+                    chunks.append(cur)
+                    cur = []
+            else:
+                cur.append(b)
+        if cur:
+            chunks.append(cur)
+    else:
+        for b in (inner or []):
+            if isinstance(b, dict) and b.get("t") == "Header":
+                if cur:
+                    chunks.append(cur)
+                cur = [{"t": "Para", "c": [{"t": "Strong", "c": (b.get("c") or [None, None, []])[2]}]}]
+            else:
+                cur.append(b)
+        if cur:
+            chunks.append(cur)
     if len(chunks) < 2:
-        WARNINGS.append(
-            "::: side2/side3 需要至少两个 ### 小标题来切成列；"
-            "当前只有 %d 块，已按普通段落输出。" % len(chunks))
+        if sep:
+            WARNINGS.append(
+                "::: side 的 sep=%s 没切出两列（只找到 %d 块）。"
+                "确认分隔那一行是独立一行、前后有空行。已按普通段落输出。"
+                % (sep, len(chunks)))
+        else:
+            WARNINGS.append(
+                "::: side2/side3 需要至少两个 ### 小标题来切成列；"
+                "当前只有 %d 块，已按普通段落输出。"
+                "不想用 ### 切，可以在组件后加 sep=--- 改用分隔行。" % len(chunks))
         sub = R()
         sub.render(inner)
         rd.o.append("#block(above: 6pt, below: 6pt)[\n%s\n]\n\n" % sub.out().strip())
@@ -945,7 +1182,7 @@ class R:
                 pass
             body = sub.out().strip()
             if captxt:
-                self.o.append("#figure(\n%s,\ncaption: [%s]\n)\n\n" % (body, captxt))
+                self.o.append("#figure(\n%s,\ncaption: [%s],\nbreakable: false\n)\n\n" % (body, captxt))
             else:
                 self.o.append(body + "\n\n")
         elif t == "RawBlock":
@@ -2478,7 +2715,7 @@ class R:
         name = cls[0] if cls else ""
 
         # 空组件：有 ::: xxx 但没有内容，几乎肯定是忘写数据行
-        _EMPTY_OK = ("pagebreak", "toc", "no-break", "nobreak",
+        _EMPTY_OK = ("pagebreak", "toc", "no-break", "nobreak", "keep", "keep-together",
                      "fx", "effect", "noise", "wave", "draw", "typst",
  "keeptable", "keep-table", "table-keep", "tbl-keep")
         # 头部带同行文字的组件（::: capsule 标题 / ::: qrcode 网址）不算空块
@@ -2635,17 +2872,18 @@ class R:
         elif name in ("side2", "side3", "cols2", "cols3", "lr",
                       "side21", "side12", "side31", "side13"):
             # 预设列宽：side21=宽左窄右，side12=窄左宽右，适合文字+图/批注
+            _sp = (kvs.get("sep") or kvs.get("data-sep") or "").strip() or None
             _R = {"side2": ["1fr", "1fr"], "cols2": ["1fr", "1fr"], "lr": ["1fr", "1fr"],
                   "side3": ["1fr", "1fr", "1fr"], "cols3": ["1fr", "1fr", "1fr"],
                   "side21": ["2fr", "1fr"], "side12": ["1fr", "2fr"],
                   "side31": ["3fr", "1fr"], "side13": ["1fr", "3fr"]}.get(name)
-            _side_render(self, inner, len(_R) if _R else 2, _R)
+            _side_render(self, inner, len(_R) if _R else 2, _R, _sp)
         elif name in ("twocol", "twocolumn", "flow2"):
             # 正文双栏流（报纸式，不靠 ### 切分）
             _sub = R()
             _sub.render(inner)
             self.o.append("#block(above: 8pt, below: 8pt)[\n#columns(2)[\n%s\n]\n]\n\n" % _sub.out().strip())
-        elif name in ("no-break", "nobreak", "keeptable", "keep-table", "table-keep", "tbl-keep"):
+        elif name in ("no-break", "nobreak", "keep", "keep-together", "keeptable", "keep-table", "table-keep", "tbl-keep"):
             # keeptable 只适合能放进一页的表格。超长表格整表不拆时，
             # Typst 会把放不下的行压成文字重叠（实测 40 行时 p1 底部 3 行叠在一起），
             # 比正常跨页难读得多。所以这里数行数报警。
@@ -2666,6 +2904,14 @@ class R:
                         "::: keeptable 里是 %d 行表格，超过一页能放的行数（A4 约 26 行）。"
                         "整表不可拆分时放不下的行会被压成文字重叠，比跨页更难读。"
                         "建议去掉 keeptable 让它正常跨页（表头会自动重复），或拆成两张表。" % _nr)
+                # 通用高度估算：块超一页会被压成文字重叠（不只表格会这样）。
+                _ch = CTX.get("content_h")
+                _eh = _est_blocks_height(inner, CTX.get("content_w")) if _ch else None
+                if _eh and _ch and _eh > float(_ch) * 72.0 / 25.4 * 0.98:
+                    WARNINGS.append(
+                        "::: keep/keeptable 里的内容估算高 %.0fpt，超出一页可排版高度 %.0fpt。"
+                        "整块不可拆分时放不下的部分会被压成文字重叠（比跨页难读）。"
+                        "建议去掉 keep 让它正常跨页，或拆成两块。" % (_eh, float(_ch) * 72.0 / 25.4))
             sub = R()
             sub.render(inner)
             # 外层 block 的 spacing 被全局 #set block(spacing:0pt) 清零，且会吃掉内层表格自带的 above/below。
@@ -3200,6 +3446,7 @@ class R:
             a = self.ins(alt)
             return "#link(%s)[%s]" % (q(url), a) if url else a
         if t == "Image":
+            _attr = c[0] if (c and isinstance(c[0], (list, tuple))) else None
             target = c[2]
             url = target[0] if target else ""
             if not url:
@@ -3212,7 +3459,7 @@ class R:
                         "图片不存在，已用占位文字代替（不写路径会导致整份 PDF 编译失败）：%s"
                         % url[:100])
                     return '#block(above: 6pt, below: 6pt, inset: 8pt, stroke: 0.8pt + luma(200), width: 100%%)[#text(size: 0.85em, fill: luma(120))[图片缺失：%s]]\n' % esc(url.split("/")[-1][:60])
-            return "#image(%s, width: 100%%)\n" % q(url)
+            return _img_tag(url, _attr)
         if t == "Note":
             sub = R()
             sub.render(c)
@@ -3286,6 +3533,10 @@ class R:
                 h = txt.strip().lower()
                 if h in ("<br>", "<br/>", "<br />"):
                     return "\\\\\n"
+                if h.startswith("<img"):
+                    # HTML <img> 原先会静默消失（整张图没了也不报错）。
+                    # 这里走和 Markdown 图同一套（_img_tag），width="200" 按 px 转 pt。
+                    return _html_img(txt)
                 return ""
             return "`%s`" % txt
         return ""
