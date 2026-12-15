@@ -463,6 +463,9 @@ def cmd_build(a):
             _paper2 = PAPER.get(_ps2, 'presentation-16-9' if _th == 'slide' else 'a4')
             _cw_mm, _ch_mm = content_area(a, _paper2)
             md2typst.set_ctx(content_w=_cw_mm, content_h=_ch_mm)
+            _iw = a.get('img_width')
+            if _iw:
+                md2typst.set_ctx(img_width=str(_iw).strip())
         except Exception:
             pass
         body, warn = md2typst.convert_checked(md)
