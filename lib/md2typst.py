@@ -741,6 +741,27 @@ def preprocess(md):
     # 空格切碎（#mol(width:26mm)[H2O] 会被拆成多个 Str，行内就拼不回去了）。
     # 必须在「给标题补空格」正则之前，否则 #mol3d[NH3] 会被插空格变标题。
     md = _ty_stash_all(md)
+    #给标题补空格：Markdown写 `#标题`（#后无空格）不算标题，用户经常忘。#必须在 _ty_stash_all之后：白名单调用已经变成占位符，不会被插空格。# ★2026-12-16：这条正则在2.5.33改白名单时被误删，
+    #导致 #标题一直没能变标题（回归）。旧备份/ tmp/md2typst.py.bak_v2531里有原件。
+    md = _re.sub(r"(?m)^(#{1,6})([^\s#])", lambda mm: mm.group(1) + " " + mm.group(2), md)
+    #列表符后忘空格：`-项目` / `1.项目`会被 pandoc当普通段落（一行粘连）。
+    #补空格。跳过围栏代码块；`1.5`这种小数不动（(?!\d)）。
+    _in_code2 = False
+    _l3 = []
+    for _ln in md.split(chr(10)):
+        _st = _ln.strip()
+        if _st.startswith(chr(96) *3):
+            _in_code2 = not _in_code2
+            _l3.append(_ln)
+            continue
+        if not _in_code2 and _ln[:1] in ("-", "*") and len(_ln) >1 and _ln[1] not in (" ", "\t", "-", "*"):
+            _ln = _ln[0] + " " + _ln[1:]
+        else:
+            _m_num = _re.match(r"^(\s*)([0-9]+)\.([^\d\s])", _ln)
+            if _m_num:
+                _ln = _m_num.group(1) + _m_num.group(2) + ". " + _ln[_m_num.end(2) +1:]
+        _l3.append(_ln)
+    md = chr(10).join(_l3)
     # ============================================================
     # HTML 组件块保护。
     # PANDOC_FROM 带 fenced_divs，<div class="kpis"> 会被解析成 Div 块而不是
@@ -886,7 +907,25 @@ def preprocess(md):
             _inside = not _inside
     if _inside:
         WARNINGS.append("fenced div 未闭合：文末还开着 :::。后面所有内容都会被当成同一块，格式会错。请在末尾补一行 :::")
-    return "\n".join(_fin)
+    # ──自动补空行：pandoc的 fenced div要求 :::前后必须空行，否则整块变字面文本
+    # （实测：写讲义时忘空行，::: callout会原样印成文字，###左也会被当成普通行）。
+    #这里统一补上，不用人肉盯格式。围栏代码块里的 :::不动。
+    _fin2 = []
+    _in_code = False
+    for _ln in _fin:
+        _st = _ln.strip()
+        if _st.startswith("```"):
+            _in_code = not _in_code
+            _fin2.append(_ln)
+            continue
+        if (not _in_code) and _st.startswith(":::"):
+            if _fin2 and _fin2[-1].strip() != "":
+                _fin2.append("")
+            _fin2.append(_ln)
+            _fin2.append("")
+            continue
+        _fin2.append(_ln)
+    return "\n".join(_fin2)
 
 
 # 化学式正体化。LaTeX 数学模式把字母一律排成斜体变量，
