@@ -638,6 +638,10 @@ def cmd_info(a):
         err('PDF not found: %s' % pdf)
     if not _looks_like_pdf(pdf):
         err('Not a PDF file (no PDF header): ' + str(pdf))
+    try:
+        _toc = doc.get_toc(simple=True) or []
+    except Exception:
+        _toc = []
     doc = fitz.open(pdf)
     r = doc[0].rect
     w, h = r.width, r.height
@@ -650,7 +654,7 @@ def cmd_info(a):
     except Exception:
         enc = False
     doc.close()
-    out(pages=n, size_pt=[round(w,1), round(h,1)], size_mm={'width_mm': wm, 'height_mm': hm}, orientation='portrait' if wm < hm else 'landscape', file_size=os.path.getsize(pdf), encrypted=enc, metadata=meta)
+    out(outline=[{"level": int(t[0]), "title": str(t[1]), "page": int(t[2])} for t in _toc[:200]], outline_count=len(_toc), pages=n, size_pt=[round(w,1), round(h,1)], size_mm={'width_mm': wm, 'height_mm': hm}, orientation='portrait' if wm < hm else 'landscape', file_size=os.path.getsize(pdf), encrypted=enc, metadata=meta)
 
 
 def cmd_merge(a):
@@ -723,6 +727,202 @@ def cmd_extract(a):
     nd.close()
     doc.close()
     out(output=dest, pages=n, extracted=[i +1 for i in idxs])
+
+
+def parse_pages_ordered(spec, total):
+    """1-based页码序列，保序、允许重复。
+
+    与 parse_pages的区别：后者最后是 sorted(seen) ——去重且升序（给 extract/rotate
+    筛页用，那个行为是对的）。本函数给 edit_pdf_pages用：需要按给定顺序重排、
+    需要能重复同一页。
+    """
+    if spec is None:
+        return list(range(total))
+    s = str(spec).strip()
+    if s in ("", "-", "all", "*"):
+        return list(range(total))
+    got = []
+    for part in s.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            if "-" in part:
+                aa, bb = part.split("-",1)
+                aa = int(aa) if aa.strip() else 1
+                bb = int(bb) if bb.strip() else total
+                if aa > bb:
+                    aa, bb = bb, aa
+                got.extend(range(aa, bb +1))
+            else:
+                got.append(int(part))
+        except ValueError:
+            err("页码写法看不懂：%r。要写成1 /1-3 /1,4 / all" % part)
+            return []
+    idxs = []
+    bad = []
+    for p in got:
+        if 1 <= p <= total:
+            idxs.append(p -1)
+        else:
+            bad.append(p)
+    if bad:
+        PAGE_WARN.append("页码 %s超出范围（共 %d页），已跳过"
+            % ("/".join(str(x) for x in bad[:6]), total))
+    return idxs
+
+
+def cmd_edit(a):
+    """页级编辑：删页 /插页 /重排 /复制单页 /插空白页。
+
+    ops用 ;分隔，按顺序执行；页号都是「当前状态下的第几页」：
+     delete:3,5删掉当前第3、5页
+     keep:1-3,7只保留这些页（按给定顺序）
+     order:3,1,2重排（要列全；缺的页直接丢）
+     insert:2=cover.pdf在第2页后插入 cover.pdf的全部页（2=0插到最前）
+     blank:4在第4页后插一张空白页（尺寸跟随第一页）
+     duplicate:5把第5页复制一份插到它后面
+     reverse反转全部页序
+    """
+    src, dest = a["pdf"], a["out"]
+    ops_raw = (a.get("ops") or "").strip()
+    fitz = get_fitz()
+    if not ops_raw:
+        err("ops不能为空。可用：delete:3,5 / keep:1-3 / order:3,1,2 / "
+            "insert:2=cover.pdf / blank:4 / duplicate:5 / reverse")
+    doc = open_pdf(src, "edit_pdf_pages")
+    if doc is None:
+        return
+    pages_in = doc.page_count
+    #每一页用 descriptor表示：
+    # ("o", i)源文件的第 i页（0-based）
+    # ("b", None)空白页
+    # ("f", path, i)另一个文件的第 i页
+    items = [("o", i) for i in range(pages_in)]
+    applied = []
+
+    for raw in ops_raw.split(";"):
+        op = raw.strip()
+        if not op:
+            continue
+        if op.lower() == "reverse":
+            items.reverse()
+            applied.append("reverse")
+            continue
+        if ":" not in op:
+            err("看不懂的操作 %r。格式是动作:参数，例如 delete:3,5" % op[:40])
+        act, body = op.split(":",1)
+        act = act.strip().lower()
+        body = body.strip()
+
+        if act == "delete":
+            idxs = parse_pages_ordered(body, len(items))
+            drop = set(idxs)
+            items = [it for k, it in enumerate(items) if k not in drop]
+            applied.append("delete %s" % body)
+        elif act in ("keep", "order"):
+            idxs = parse_pages_ordered(body, len(items))
+            if act == "order" and len(set(idxs)) != len(items):
+                PAGE_WARN.append(
+                    "order没列全 %d页（写了 %d项），缺的页直接丢。"
+                    "只想保留一部分请用 keep:%s" % (len(items), len(idxs), body))
+            items = [items[i] for i in idxs]
+            applied.append("%s %s" % (act, body))
+        elif act == "insert":
+            if "=" not in body:
+                err("insert要写成 insert:2=cover.pdf（N=在第 N页后，0=最前）")
+            pos_s, path = body.split("=",1)
+            pos_s, path = pos_s.strip(), path.strip()
+            try:
+                pos = int(pos_s)
+            except ValueError:
+                err("insert的位置 %r不是整数" % pos_s[:20])
+            if not os.path.exists(path):
+                err("insert的源文件不存在：%s" % path)
+            try:
+                d2 = fitz.open(path)
+            except Exception as e:
+                err("insert的文件打不开（不是 PDF？）：%s (%s)" % (path, str(e)[:80]))
+                return
+            n2 = d2.page_count
+            d2.close()
+            if pos <0 or pos > len(items):
+                PAGE_WARN.append("insert位置 %d超出 %d页范围，已按末尾处理"
+                    % (pos, len(items)))
+            pos = max(0, min(pos, len(items)))
+            items[pos:pos] = [("f", path, i) for i in range(n2)]
+            applied.append("insert %d=%s (%d页)" % (pos, os.path.basename(path), n2))
+        elif act == "blank":
+            try:
+                pos = int(body)
+            except ValueError:
+                err("blank的位置 %r不是整数。写法：blank:4" % body[:20])
+            if pos <0 or pos > len(items):
+                PAGE_WARN.append("blank位置 %d超出 %d页范围，已按末尾处理"
+                    % (pos, len(items)))
+            pos = max(0, min(pos, len(items)))
+            items[pos:pos] = [("b", None)]
+            applied.append("blank %d" % pos)
+        elif act == "duplicate":
+            idxs = parse_pages_ordered(body, len(items))
+            #从后往前插，避免前面的插入把自己后面的索引顶歪
+            for i in sorted(idxs, reverse=True):
+                items.insert(i +1, items[i])
+            applied.append("duplicate %s" % body)
+        else:
+            err("不认识的编辑操作 %r。可用：delete / keep / order / insert / "
+                "blank / duplicate / reverse" % act[:30])
+
+    if not items:
+        err("编辑之后一页都不剩了，拒绝输出空 PDF")
+
+    #空白页尺寸：跟随第一张真实页，找不到就用 A4
+    bw, bh =595.0,842.0
+    for it in items:
+        if it[0] == "o":
+            r = doc[it[1]].rect
+            bw, bh = r.width, r.height
+            break
+        if it[0] == "f":
+            try:
+                _d = fitz.open(it[1])
+                r = _d[it[2]].rect
+                bw, bh = r.width, r.height
+                _d.close()
+                break
+            except Exception:
+                pass
+
+    nd = fitz.open()
+    cache = {}
+    try:
+        for it in items:
+            if it[0] == "o":
+                nd.insert_pdf(doc, from_page=it[1], to_page=it[1])
+            elif it[0] == "b":
+                nd.new_page(width=bw, height=bh)
+            else:
+                pth = it[1]
+                d2 = cache.get(pth)
+                if d2 is None:
+                    d2 = fitz.open(pth)
+                    cache[pth] = d2
+                nd.insert_pdf(d2, from_page=it[2], to_page=it[2])
+    finally:
+        for d2 in cache.values():
+            try:
+                d2.close()
+            except Exception:
+                pass
+    if os.path.dirname(dest):
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+    tmp = dest + ".tmp"
+    nd.save(tmp)
+    nd.close()
+    doc.close()
+    os.replace(tmp, dest)
+    out(output=dest, pages_in=pages_in, pages_out=len(items), ops=applied)
+
 
 
 def cmd_rotate(a):
@@ -1309,7 +1509,11 @@ def cmd_stamp(a):
     if need_cjk and not ff:
         notes.append('页眉/水印含中文，但字体库里找不到可用 TTF，中文可能画不出来')
 
+    _pg_spec = (a.get("pages") or "").strip()
+    _sel = set(parse_pages(_pg_spec, total)) if _pg_spec else None
     for i, pg in enumerate(doc):
+        if _sel is not None and i not in _sel:
+            continue
         r = pg.rect
         if header:
             pg.insert_text((offset, offset * 0.55), str(header),
@@ -1662,7 +1866,7 @@ TABLE = {'xray': cmd_xray, 'lint': cmd_lint, 'fontcov': cmd_fontcov, 'matchfont'
         'fontcheck': cmd_fontcheck, 'splitoutline': cmd_splitoutline,
         'stamp': cmd_stamp, 'encrypt': cmd_encrypt, 'decrypt': cmd_decrypt,
         'optimize': cmd_optimize, 'importdoc': cmd_importdoc, 'batch': cmd_batch,
-        'build': cmd_build, 'preview': cmd_preview, 'info': cmd_info, 'merge': cmd_merge, 'split': cmd_split, 'extract': cmd_extract, 'rotate': cmd_rotate, 'text': cmd_text, 'img2pdf': cmd_img2pdf, 'selfcheck': cmd_selfcheck}
+        'build': cmd_build, 'preview': cmd_preview, 'info': cmd_info, 'merge': cmd_merge, 'split': cmd_split, 'extract': cmd_extract, 'edit': cmd_edit, 'rotate': cmd_rotate, 'text': cmd_text, 'img2pdf': cmd_img2pdf, 'selfcheck': cmd_selfcheck}
 
 
 def main():
