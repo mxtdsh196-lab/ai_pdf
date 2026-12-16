@@ -206,7 +206,7 @@ tools.append({
 
 tools.append({
  'name': 'pdf_info',
- 'description': {'zh': '读 PDF信息：页数、实际尺寸(mm)、横竖、文件大小、元数据。',
+ 'description': {'zh': '读 PDF信息：页数、实际尺寸(mm)、横竖、文件大小、元数据、书签（outline：每级标题+页码）。',
  'en': 'PDF info.'},
  'parameters': [{'name': 'pdf_path', 'description': {'zh': 'PDF路径', 'en': 'PDF path'}, 'type': 'string', 'required': True}]})
 
@@ -233,6 +233,13 @@ tools.append({
  {'name': 'output_path', 'description': {'zh': '输出路径', 'en': 'Output'}, 'type': 'string', 'required': True},
  {'name': 'pages', 'description': {'zh': '如1-3,7', 'en': 'Pages'}, 'type': 'string', 'required': True}]})
 
+tools.append({
+ 'name': 'edit_pdf_pages',
+ 'description': {'zh': '页级编辑（在已有 PDF上改并输出新文件）：删页 /插页 /重排 /复制 /插空白页。ops用 ;分隔、按顺序执行，页号都是「当前状态下第几页」：delete:3,5删掉第3、5页；keep:1-3,7只保留这些页（按给定顺序）；order:3,1,2重排（要列全）；insert:2=cover.pdf在第2页后插入整个文件（0=最前）；blank:4在第4页后插空白页；duplicate:5把第5页复制一份插它后面；reverse反转。可连用，例 "delete:3; insert:1=cover.pdf"。', 'en': 'Page-level edit: delete/insert/reorder/duplicate/blank/append. ops separated by ; executed in order: delete:3,5 | keep:1-3 | order:3,1,2 | insert:2=cover.pdf | blank:4 | duplicate:5 | reverse'},
+ 'parameters': [
+ {'name': 'pdf_path', 'description': {'zh': '源 PDF', 'en': 'Source'}, 'type': 'string', 'required': True},
+ {'name': 'output_path', 'description': {'zh': '输出路径（不建议与源相同，同名时会先写临时文件再替换）', 'en': 'Output'}, 'type': 'string', 'required': True},
+ {'name': 'ops', 'description': {'zh': '如 delete:3,5或 insert:2=cover.pdf；多个用 ;分隔', 'en': 'ops string'}, 'type': 'string', 'required': True}]})
 tools.append({
  'name': 'rotate_pdf_pages',
  'description': {'zh': '旋转指定页，修正扫描件方向。', 'en': 'Rotate pages.'},
@@ -325,7 +332,7 @@ tools.append({
  ]})
 tools.append({
  'name': 'stamp_pdf',
- 'description': {'zh': '给 PDF 每页叠加页眉/页脚/页码/水印。中文会自动选 TTF 并做字体子集化（用 OTF 会让文件涨到 20MB）。已有页码时默认不重复加。',
+ 'description': {'zh': '给 PDF 每页叠加页眉/页脚/页码/水印。中文会自动选 TTF 并做字体子集化（用 OTF 会让文件涨到 20MB）。已有页码时默认不重复加。可用 pages限定只盖哪几页（如1-3,5）。',
   'en': 'Overlay header/footer/page numbers/watermark on every page. Auto-picks a TTF and subsets fonts.'},
  'parameters': [
   {'name': 'pdf_path', 'description': {'zh': 'PDF 路径', 'en': 'PDF 路径'}, 'type': 'string', 'required': True},
@@ -337,6 +344,7 @@ tools.append({
   {'name': 'offset', 'description': {'zh': '边距毫米，默认10', 'en': '边距毫米，默认10'}, 'type': 'string', 'required': False},
   {'name': 'color', 'description': {'zh': '颜色 #888888', 'en': '颜色 #888888'}, 'type': 'string', 'required': False},
   {'name': 'page_numbers', 'description': {'zh': '是否加页码，默认 true', 'en': '是否加页码，默认 true'}, 'type': 'boolean', 'required': False},
+  {'name': 'pages', 'description': {'zh': '只给这几页盖章，如1-3,5（默认全部）', 'en': 'pages filter'}, 'type': 'string', 'required': False},
  ]})
 tools.append({
  'name': 'encrypt_pdf',
@@ -395,7 +403,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.7.1',
+ 'version': '2.8.0',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -670,6 +678,12 @@ async function extract_pdf_pages(p) {
  return await call('extract', { pdf: p.pdf_path, out: p.output_path, pages: p.pages },180000);
 }
 
+async function edit_pdf_pages(p) {
+ if (!p.pdf_path || !p.output_path) throw new Error("pdf_path/output_path required");
+ if (!p.ops) throw new Error("ops is required (e.g. delete:3,5 or insert:2=cover.pdf)");
+ return await call("edit", { pdf: p.pdf_path, out: p.output_path, ops: p.ops },180000);
+}
+
 async function rotate_pdf_pages(p) {
  if (!p.pdf_path || !p.output_path) throw new Error('pdf_path/output_path required');
  return await call('rotate', {
@@ -775,7 +789,7 @@ async function stamp_pdf(p) {
  if (!p.pdf_path) throw new Error('pdf_path is required');
  const a = { pdf: p.pdf_path };
  if (p.output_path) a.out = p.output_path;
- ['header','footer','watermark','size','offset','color','watermark_size'].forEach(function(k){
+ ['header','footer','watermark','size','offset','color','watermark_size','pages'].forEach(function(k){
   if (p[k] !== undefined && p[k] !== null) a[k] = p[k];
  });
  if (p.page_numbers !== undefined) a.page_numbers = p.page_numbers;
@@ -856,6 +870,7 @@ exports.pdf_info = wrap(pdf_info);
 exports.merge_pdfs = wrap(merge_pdfs);
 exports.split_pdf = wrap(split_pdf);
 exports.extract_pdf_pages = wrap(extract_pdf_pages);
+exports.edit_pdf_pages = wrap(edit_pdf_pages);
 exports.rotate_pdf_pages = wrap(rotate_pdf_pages);
 exports.compress_pdf = wrap(compress_pdf);
 exports.images_to_pdf = wrap(images_to_pdf);
