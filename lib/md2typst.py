@@ -1384,7 +1384,53 @@ class R:
                     "表格第 %d 行有 %d 个空单元格（位置 %s），源 Markdown 很可能少写了 | ，这一行会错位"
                     % (ri + 1, len(blank), ",".join(str(i + 1) for i in blank)))
         aligns = self._aligns(colspecs, ncol)
-        lines = ["#table(", "  columns: (%s)," % ", ".join(["1fr"] * ncol)]
+        # 列宽按内容估算：原来全 1fr 等宽，实测长方法名（registerMessagePro-
+        # cessingPlugin）会溢出压到下一列（lint 报文字重叠）。
+        # 算法：每列取「最长单元格的显示宽度」占比，下限 8%，上限 55%。
+        # 长英文串在窄列里不会断行，会越过列界压到下一列（实测溢出 22pt）。
+        # 每 8 个连续 ASCII 字符插一个 Typst 零宽空格，允许在必要时折断。
+        def _zw(cell):
+            # 只在「没有 Typst 代码的普通单元格」插零宽空格。
+            # 两个失败证据：
+            #  1) 按 [ ] 拆也不够：#mol(width:16mm) 的括号在 [ 之前，
+            #     会把 16mm 拆成 16mm，Typst 报「character U+200B
+            #     is not valid in code」。
+            #  2) 只要格子里出现 #，就一定有 Typst 代码，整格不插。
+            if "#" in cell:
+                return cell
+            out = []
+            run = 0
+            for ch in cell:
+                out.append(ch)
+                if ch.isascii() and (ch.isalnum() or ch in "_.:-"):
+                    run += 1
+                else:
+                    run = 0
+                if run == 8:
+                    out.append(chr(0x200B))
+                    run = 0
+            return "".join(out)
+        header = [[_zw(x) for x in r] for r in header]
+        body = [[_zw(x) for x in r] for r in body]
+        _allr = header + body
+        _wmax = [1] * ncol
+        for _r in _allr:
+            for _i, _cc in enumerate(_r[:ncol]):
+                # 汉字算 2，其余 1；去掉反引号等标记字符
+                _plain = _cc.replace(chr(96), "")
+                _w = sum(2 if ord(ch) > 0x2E80 else 1 for ch in _plain)
+                if _w > _wmax[_i]:
+                    _wmax[_i] = _w
+        _tot = max(1, sum(_wmax))
+        _frac = []
+        for _w in _wmax:
+            _f = _w / _tot
+            if ncol > 1:
+                _f = max(0.08, min(0.55, _f))
+            _frac.append(_f)
+        _fs = max(1.0, sum(_frac))
+        _cols = ", ".join("%.2ffr" % (_f / _fs) for _f in _frac)
+        lines = ["#table(", "  columns: (%s)," % _cols]
         if aligns:
             lines.append("  align: (%s)," % ", ".join(aligns))
         # 表头必须用 table.header() 声明，否则 Typst 不知道这是表头，
@@ -2827,7 +2873,7 @@ class R:
         elif name.startswith("cards"):
             self.o.append(self._cards(inner, cls, kvs, name[5:]) + "\n\n")
         elif name == "compare":
-            self.o.append(self._compare(inner))
+            self.o.append(self._compare(inner, kvs))
         elif name in ("progress", "rating"):
             self.o.append(self._numbered(inner, name, cls, kvs) + "\n\n")
         elif name in ("collage", "layout", "poster-canvas"):
@@ -3416,7 +3462,14 @@ class R:
             return ""
         return "#vertical([%s], cols: %s, size: %s, gap: %s)" % (" ".join(x for x in body if x), cols, sz, gap)
 
-    def _compare(self, blocks):
+    def _compare(self, blocks, kvs=None):
+        _tone = str((kvs or {}).get("tone") or "").strip().lower()
+        if _tone in ("good", "left-good"):
+            _tone = "success"
+        if _tone in ("bad", "right-good", "danger"):
+            _tone = "danger"
+        if _tone not in ("success", "danger"):
+            _tone = "primary"        # 默认中性双色，不再写死绿红
         groups = self._grouped(blocks)
         if len(groups) < 2:
             WARNINGS.append(
@@ -3425,9 +3478,9 @@ class R:
             groups.append(("", []))
         lt, lb = groups[0]
         rt, rb = groups[1]
-        return ("#compare(\n  [%s], [%s],\n  [%s], [%s],\n)\n\n"
-                % (lt or "", " ".join(x for x in lb if x),
-                   rt or "", " ".join(x for x in rb if x)))
+        return (("#compare(\n  [%s], [%s],\n  [%s], [%s],\ntone: %s)\n\n"
+                 % (lt or "", " ".join(x for x in lb if x),
+                    rt or "", " ".join(x for x in rb if x), q(_tone))))
 
     def _raw_html(self, txt):
         h = txt.strip()
