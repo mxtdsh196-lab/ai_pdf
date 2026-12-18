@@ -1,6 +1,6 @@
-#2.9.0相对2.8.0的变更
+#2.8.1相对2.8.0的变更
 
-> 体积 3009552 字节，sha256 92f56be2fc05499cc2e0a2285943adad6c54f4f69f0f0dc613c165074473fd90
+> 体积 3017837 字节，sha256 0e9ea6dbc26a3a3d859c68c908d22b91c762f6249c7698a40c64af5409512140
 ##一、排版整洁四处（看着不对的修掉）
 
 1. **评分 rating 列宽写死 62mm** → 方块只占版心左侧 30%，右边空一大片。改 100% 宽，方块右对齐到版心边。
@@ -10,7 +10,32 @@
 
 > 第 4 条修完后实测 被 lint 判的「文字重叠」从 22.2pt 归 0；长名在列内换行不再越界。
 
-##二、待办：已发现但本版未动
+##二、新工具 list_fonts（正向列举全部字体）
+
+以前只有「反向查」三件套（check_font_exists / match_font / check_font_coverage），
+AI 写 font_body / font_head 时只能猜名字。现在可以直接列出来：
+
+- 全部 85 个 family，可 `query=` 关键词过滤
+- `cjk=true` 只列中文字体（用 cmap 判，不看名字猜——实测 Hanuman 名字带 han 但只含拉丁字形）
+- 实测：首次 5s（内含 fontTools 扫 cmap），缓存命中后 0.35s
+
+##三、字体扫描加磁盘缓存
+
+实测 `typst fonts --font-path <388MB 库>` 每次 build 要扫 0.92s（且每个进程都重跑，
+进程内缓存跨进程无效）。现按「字体目录文件清单(size+mtime) + typst 路径」做 key
+存到 /tmp/ai_pdf_fonts_cache.json，命中直接读，省约 0.9s。
+
+##四、越界页码不再静默
+
+`edit_pdf_pages` / `split_pdf` / `extract_pdf_pages` / `rotate_pdf_pages` 以前把越界页码
+写进 PAGE_WARN 但从没输出——`delete:99` 返回 success:true 而什么都没提醒。
+现在 `out()` 统一把 PAGE_WARN 放进 warnings：
+
+```
+删除 99 → warnings: ["页码 99超出范围（共 2页），已跳过"]
+```
+
+##五、待办：已发现但本版未动
 
 - callout 六变体颜色是硬编码（不随 palette 变）
 - slide 主题的封面/章节页留白偏多（用户提的「空白密度」）
