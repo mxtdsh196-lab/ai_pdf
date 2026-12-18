@@ -1,6 +1,6 @@
 # ai_pdf
 
-给 AI 用的中文 PDF 排版包：Markdown 进，Typst 级排版出。25 个工具、7 版式、6 配色、学科图形、拼贴版面
+给 AI 用的中文 PDF 排版包：Markdown 进，Typst 级排版出。26 个工具、7 版式、6 配色、学科图形、拼贴版面
 
 排版正确性由转换器保证，不指望模型写对 Typst。括号、模式、转义对 LLM 太脆弱，所以输入锁死在 Markdown，转换层承担全部语法责任。3 页文档 0.6–1 秒。
 
@@ -80,7 +80,7 @@ cd lib && python3 core.py build '{"md_file":"a.md","out":"a.pdf","theme":"report
 
 ```
 lib/
-├── core.py         1894 行  Typst 后端：cfg / 封面 / 编译 / 25 个 PDF 命令
+├── core.py         2000 行  Typst 后端：cfg / 封面 / 编译 / 26 个 PDF 命令
 ├── md2typst.py     3694 行  Markdown → Typst（pandoc JSON AST）
 ├── theme2.typ      1648 行  主题引擎：页面 / 标题 / 组件 / 幻灯片 / 学科图形
 ├── gen_package.py   969 行  打包器（base64 内嵌 → 单文件 js）
