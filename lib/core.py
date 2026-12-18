@@ -46,6 +46,11 @@ PAPER = {'a3': 'a3', 'a4': 'a4', 'a5': 'a5',
 
 def out(**kw):
     kw.setdefault('success', True)
+    # 2026-12-18: PAGE_WARN 以前只 append 从不输出——split/extract/rotate/edit
+    # 传了越界页码（如 delete:99），工具返回 success:true 没有任何提示，
+    # 用户以为删了。这里统一把 PAGE_WARN 塞进 warnings（已显式给了就不覆盖）。
+    if PAGE_WARN and 'warnings' not in kw:
+        kw['warnings'] = list(PAGE_WARN)
     sys.stdout.write(json.dumps(kw, ensure_ascii=False) + chr(10))
     sys.exit(0)
 
@@ -270,7 +275,12 @@ _FONT_CACHE = None
 
 
 def known_fonts(a):
-    """用 typst fonts 拿真实可用字体（就是实际渲染用的那个二进制）。"""
+    """用 typst fonts 拿真实可用字体（就是实际渲染用的那个二进制）。
+    
+    2026-12-18: 加磁盘缓存。实测 typst fonts --font-path 扫 388MB 字体库要 0.92s，
+    且每次 build 都会跑一遍（新进程，进程内 _FONT_CACHE 每次都空）。
+    按「字体目录的文件清单大小+mtime + typst 路径」做 key，命中直接读 json。
+    """
     global _FONT_CACHE
     if _FONT_CACHE is not None:
         return _FONT_CACHE
@@ -278,20 +288,79 @@ def known_fonts(a):
     try:
         typst = find_typst()
         if typst:
-            # typst fonts 不支持 --package-path（传了会直接报错退出、返回空集）
-            cmd = [typst, "fonts"]
-            for fd in font_paths(a):
-                cmd.extend(["--font-path", fd])
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-            if r.returncode == 0:
-                for ln in r.stdout.splitlines():
-                    ln = ln.strip()
-                    if ln:
-                        names.add(ln)
+            dirs = font_paths(a)
+            key = _font_cache_key(typst, dirs)
+            _cache = _font_cache_load()
+            _hit = _cache.get(key) if isinstance(_cache, dict) else None
+            if isinstance(_hit, list) and _hit:
+                names = set(_hit)
+            else:
+                # typst fonts 不支持 --package-path（传了会直接报错退出、返回空集）
+                cmd = [typst, "fonts"]
+                for fd in dirs:
+                    cmd.extend(["--font-path", fd])
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+                if r.returncode == 0:
+                    for ln in r.stdout.splitlines():
+                        ln = ln.strip()
+                        if ln:
+                            names.add(ln)
+                if names:
+                    _font_cache_save(key, sorted(names))
     except Exception:
         pass
     _FONT_CACHE = names
     return names
+
+
+_FONT_CACHE_FILE = os.path.join(tempfile.gettempdir(), "ai_pdf_fonts_cache.json")
+
+
+def _font_cache_key(typst, dirs):
+    """字体缓存 key：typst 路径 + 每个目录里文件清单（size+mtime）。
+    用文件清单而非只目录 mtime——覆盖同名文件时目录 mtime 不会变。
+    """
+    import hashlib
+    parts = [str(typst)]
+    for d in dirs:
+        rows = []
+        try:
+            for dp, _dn, fs in os.walk(d):
+                for f in fs:
+                    p = os.path.join(dp, f)
+                    try:
+                        st = os.stat(p)
+                        rows.append("%s:%d:%d" % (os.path.relpath(p, d), st.st_size, int(st.st_mtime)))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        rows.sort()
+        parts.append(d + "|" + ",".join(rows))
+    return hashlib.md5("||".join(parts).encode("utf-8")).hexdigest()
+
+
+def _font_cache_load():
+    try:
+        with open(_FONT_CACHE_FILE, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def _font_cache_save(key, names):
+    try:
+        cache = _font_cache_load()
+        if not isinstance(cache, dict):
+            cache = {}
+        cache[key] = names
+        # 只留最近 8 份，防止越写越大
+        while len(cache) > 8:
+            cache.pop(next(iter(cache)))
+        with open(_FONT_CACHE_FILE, "w", encoding="utf-8") as fh:
+            json.dump(cache, fh, ensure_ascii=False)
+    except Exception:
+        pass
 
 
 def check_font(a, key):
@@ -1862,8 +1931,45 @@ def cmd_fontcheck(a):
     out(font=want, found=False, suggestions=near, total=len(names), hint=msg)
 
 
+def cmd_listfonts(a):
+    """正向列举字体库里全部可用 family。
+    
+    以前只有「反向查」三件套（check_font_exists / match_font / check_font_coverage），
+    AI 写 font_body / font_head 时只能猜名字。这里把 known_fonts() 的实测集合
+    直接列出来，还能按关键词过滤、只看中文字体。
+    """
+    names = sorted(known_fonts(a))
+    if not names:
+        # typst fonts 不可用时退回 fontTools 扫字体目录
+        try:
+            _faces, _names = _all_faces(a)
+            names = sorted(_names)
+        except Exception:
+            names = []
+    if not names:
+        err('字体库为空：typst fonts 和 fontTools 都没扫出字体。先调 pdf_selfcheck 看 typst 在不在')
+    q = str(a.get("query") or a.get("filter") or "").strip().lower()
+    cjk_only = str(a.get("cjk") or "").strip().lower() in ("1", "true", "yes", "on")
+    cjk = []
+    if cjk_only or str(a.get("show_cjk") or "").strip().lower() in ("1", "true", "yes", "on"):
+        # 用 cmap 判中文：查有没有 U+4E2D「中」字形。
+        # 不能看名字猜——实测 Hanuman 名字带 han 但只含拉丁字形。
+        try:
+            faces, _names = _all_faces(a)
+            cjk = sorted({fam for fam, keys in faces if 0x4E2D in keys})
+        except Exception:
+            cjk = []
+    if q:
+        names = [n for n in names if q in n.lower()]
+        cjk = [n for n in cjk if q in n.lower()]
+    if cjk_only:
+        names = list(cjk)
+    out(total=len(names), fonts=names, cjk=cjk if cjk else None, cjk_count=len(cjk),
+        query=q or None, hint="写 font_body / font_head 时从这里面挑，不要猜名字")
+
+
 TABLE = {'xray': cmd_xray, 'lint': cmd_lint, 'fontcov': cmd_fontcov, 'matchfont': cmd_matchfont,
-        'fontcheck': cmd_fontcheck, 'splitoutline': cmd_splitoutline,
+        'fontcheck': cmd_fontcheck, 'listfonts': cmd_listfonts, 'splitoutline': cmd_splitoutline,
         'stamp': cmd_stamp, 'encrypt': cmd_encrypt, 'decrypt': cmd_decrypt,
         'optimize': cmd_optimize, 'importdoc': cmd_importdoc, 'batch': cmd_batch,
         'build': cmd_build, 'preview': cmd_preview, 'info': cmd_info, 'merge': cmd_merge, 'split': cmd_split, 'extract': cmd_extract, 'edit': cmd_edit, 'rotate': cmd_rotate, 'text': cmd_text, 'img2pdf': cmd_img2pdf, 'selfcheck': cmd_selfcheck}
