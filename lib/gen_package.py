@@ -322,6 +322,13 @@ tools.append({
   {'name': 'font', 'description': {'zh': '字体 family 名', 'en': '字体 family 名'}, 'type': 'string', 'required': True},
  ]})
 tools.append({
+ 'name': 'list_fonts',
+ 'description': {'zh': '列出字体库里全部可用字体 family（正向列举）。写 font_body / font_head 前先调它，不用猜字体名。可选 query 关键词过滤（如 "CJK"、"WenKai"），cjk=true 只列中文字体（用 cmap 判的，不看名字猜）。', 'en': 'List all available font families in the library (forward lookup). Optional query filter; cjk=true lists CJK-capable fonts only (by cmap).'},
+ 'parameters': [
+ {'name': 'query', 'description': {'zh': '按名字过滤，如 CJK / WenKai / Sans', 'en': 'filter'}, 'type': 'string', 'required': False},
+ {'name': 'cjk', 'description': {'zh': 'true 只列中文字体', 'en': 'only CJK'}, 'type': 'boolean', 'required': False},
+ ]})
+tools.append({
  'name': 'split_by_outline',
  'description': {'zh': '按 PDF 自带书签（标题大纲）拆成多个 PDF，每个一级标题一册。源文档必须有分页，否则会提示无法拆。',
   'en': 'Split PDF by its own outline/bookmarks (one file per heading).'},
@@ -403,7 +410,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.8.0',
+ 'version': '2.8.1',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -781,6 +788,12 @@ async function check_font_exists(p) {
  if (!p.font) throw new Error('font is required');
  return await call('fontcheck', { font: p.font }, 300000);
 }
+async function list_fonts(p) {
+ const a = {};
+ if (p.query) a.query = p.query;
+ if (p.cjk !== undefined) a.cjk = p.cjk ? "1" : "";
+ return await call("listfonts", a, 120000);
+}
 async function split_by_outline(p) {
  if (!p.pdf_path) throw new Error('pdf_path is required');
  return await call('splitoutline', { pdf: p.pdf_path, output_dir: p.output_dir, level: p.level || 1 }, 300000);
@@ -879,6 +892,7 @@ exports.pdf_lint = wrap(pdf_lint);
 exports.check_font_coverage = wrap(check_font_coverage);
 exports.match_font = wrap(match_font);
 exports.check_font_exists = wrap(check_font_exists);
+exports.list_fonts = wrap(list_fonts);
 exports.split_by_outline = wrap(split_by_outline);
 exports.stamp_pdf = wrap(stamp_pdf);
 exports.encrypt_pdf = wrap(encrypt_pdf);
