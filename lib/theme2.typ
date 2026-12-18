@@ -726,13 +726,19 @@
 
 // ---------- 时间线 ----------
 #let timeline(items) = {
+  // 2026-12-18: 原来只有孤立的蓝点，没有连接线，看不出是「一条时间线」。
+  // 现在用 grid.cell(stroke: (left: 1pt + soft2)) 给除最后一项外每一项
+  // 左侧画一条贯穿该行高度的细线（height: 100% 在 place 里取的是整页高度，
+  // 不能用；grid.cell 的 stroke 才会按真实行高走）。
   block(width: 100%, above: 6pt, below: 8pt)[
-    #for it in items [
-      #grid(
-        columns: (10pt, 1fr),
-        column-gutter: 8pt,
-        align: (center + top, left + top),
-        [
+    #grid(
+      columns: (10pt, 1fr),
+      column-gutter: 8pt,
+      ..items.enumerate().map(((i, it)) => (
+        grid.cell(
+          stroke: if i < items.len() - 1 { (left: 1pt + soft2) } else { none },
+          align: center + top,
+        )[
           #v(4pt)
           #circle(fill: accent, radius: 3pt)
         ],
@@ -744,8 +750,8 @@
           ]
           #v(9pt)
         ],
-      )
-    ]
+      )).flatten()
+    )
   ]
 }
 
@@ -788,7 +794,9 @@
 
 // ---------- 评分 ----------
 #let rating(label, score, max: 5) = block(
-  width: 62mm, above: 5pt, below: 5pt,
+  width: 100%, above: 5pt, below: 5pt,
+  // 原写死 62mm：评分方块只占版心左边 30%，右边大片空。
+  // 实测 100% 宽下 5 个方块右对齐贴到版心边（538pt），看着才不亏。
 )[
   #grid(
     columns: (1fr, auto),
@@ -807,23 +815,33 @@
 ]
 
 // ---------- 对比双栏 ----------
-#let compare(lt, lb, rt, rb) = {
+#let compare(lt, lb, rt, rb, tone: "primary") = {
+  // 2026-12-18: 原来写死左绿右红。实测「改造前 / 改造后」这种对比里，
+  // 改造前（旧）是绿、改造后（新）是红——语义完全反了（旧的好新的坏？）。
+  // 对比左右不一定是「好 vs 坏」，改成中性双色：左走 primary 系、右走 accent2 系。
+  // 想表达好/坏仍可传 tone="success" 或 tone="danger"（此时左 green 右 red）。
+  let good = if tone == "success" { (rgb("#EAF7F1"), rgb("#BFE5D4"), rgb("#1F9A66")) } else {
+    (rgb("#EEF3FF"), rgb("#C9D6F5"), rgb("#2F5BEA"))
+  }
+  let bad = if tone == "danger" { (rgb("#FDEDED"), rgb("#F3C9C9"), rgb("#C43D3D")) } else {
+    (rgb("#F6F0FF"), rgb("#DDD0F5"), rgb("#6B3FA0"))
+  }
   grid(
     columns: (1fr, 1fr), gutter: 9pt,
     block(
-      width: 100%, radius: 4pt, fill: rgb("#EAF7F1"),
-      stroke: 0.6pt + rgb("#BFE5D4"), inset: 11pt,
+      width: 100%, radius: 4pt, fill: good.at(0),
+      stroke: 0.6pt + good.at(1), inset: 11pt,
     )[
-      #text(font: hf, size: bs * 0.92, weight: "bold", fill: rgb("#1F9A66"))[#lt]
+      #text(font: hf, size: bs * 0.92, weight: "bold", fill: good.at(2))[#lt]
       #v(4pt)
       #set text(size: bs * 0.88)
       #lb
     ],
     block(
-      width: 100%, radius: 4pt, fill: rgb("#FDEDED"),
-      stroke: 0.6pt + rgb("#F3C9C9"), inset: 11pt,
+      width: 100%, radius: 4pt, fill: bad.at(0),
+      stroke: 0.6pt + bad.at(1), inset: 11pt,
     )[
-      #text(font: hf, size: bs * 0.92, weight: "bold", fill: rgb("#C43D3D"))[#rt]
+      #text(font: hf, size: bs * 0.92, weight: "bold", fill: bad.at(2))[#rt]
       #v(4pt)
       #set text(size: bs * 0.88)
       #rb
