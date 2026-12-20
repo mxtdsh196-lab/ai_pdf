@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "toolpkg_id": "ai_pdf_panel",
+  "version": "1.0.0",
+  "api_version": "1.0.1",
+  "author": ["Operit"],
+  "main": "dist/main.js",
+  "display_name": {
+    "zh": "PDF 排版面板",
+    "en": "PDF Presets Panel"
+  },
+  "description": {
+    "zh": "ai_pdf 预选方案管理面板：在工具箱里新建/编辑/删除多份 PDF 排版方案（对应用户自定义的名字，如「方案一」「导数讲义」），并可一键勾选设为生效方案。后续对话里说「用方案一」AI 就能按方案出 PDF。",
+    "en": "Toolbox panel to manage ai_pdf layout presets: create/edit/delete named presets and pick the active one."
+  },
+  "enabled_by_default": true,
+  "subpackages": []
+}
