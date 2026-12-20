@@ -2331,7 +2331,13 @@ class R:
                 _craw2 = _kv(extra, "color")
                 # 画布是背景照片时（bgimg），文字压在照片上，亮度不可预知。
                 # 这里不再做对比度检查，直接默认白字（照片排版惯用）。
-                if _has_bgimg:
+                # bg= 指定这段文字实际压在什么底色上（压在 poly 色带/纹理上时必须写）。
+                # 之前只有 vtext 认 bg=，text 不认 —— 浅色画布上深色色带里写白字会被
+                # 对比度检查误判成「看不清」并改回黑字（海报示例实测踩到）。
+                _tbg = str(_kv(extra, "bg") or "").strip().lstrip("#")
+                if _tbg:
+                    _canvas = _tbg
+                elif _has_bgimg:
                     _canvas = "000000"
                 else:
                     _canvas = bgc if bgc else (CTX.get("canvas_bg") or "FFFFFF")
@@ -2348,7 +2354,7 @@ class R:
                 else:
                     colv = _col(_craw2, "1A1A1A")
                     # 压背景照片时照片亮度不可预知，对比度判断没有意义
-                    if not _has_bgimg:
+                    if not _has_bgimg and not _tbg:
                         _f2 = _contrast_warn("text", _craw2.lstrip("#"), _canvas)
                         if str(_f2).lstrip("#").upper() != _craw2.lstrip("#").upper():
                             colv = _col(_f2, "1A1A1A")
@@ -2455,7 +2461,10 @@ class R:
                 _wcol = _col(_kv(extra, "wc"), content)
                 _st = (", stroke: %.2fpt + %s" % (_w, _wcol)) if _w and _w > 0 else ""
                 _pp = ", ".join("(%.3fmm, %.3fmm)" % (x, y) for x, y in _pts)
-                layers.append("#polygon(fill: %s.transparentize(%.1f%%)%s, %s)"
+                # ★ 必须包 #place(top+left) 按坐标定位。裸 #polygon 会变成「流式」元素，
+                #   排到前面的元素后面去（实测第2页的橙色带被挤到 y=152mm）。
+                #   顶点已是画布绝对坐标，所以给的 dx/dy 必须是 0（不能用 base——它带 pos）。
+                layers.append("#place(top + left, dx: 0.000mm, dy: 0.000mm)[#polygon(fill: %s.transparentize(%.1f%%)%s, %s)]"
                               % (_clr, 100.0 - _alp, _st, _pp))
                 continue
             elif kind in ("tex", "texture", "half", "halftone", "stripe"):
