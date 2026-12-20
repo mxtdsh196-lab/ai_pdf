@@ -34,6 +34,7 @@ class TypstError(Exception):
 
 TASK_MARKS = ("\u2610", "\u2612", "\u2611")
 WARNINGS = []
+_INLINE_FRAC = []
 # 由 core.py 在转换前设置：版心（可排版区域）尺寸，单位 mm。
 # 主要给 collage 用：画布不能超过版心，否则向右/下溢出页边。
 CTX = {"content_w": None, "content_h": None, "margin_x": None, "margin_y": None, "img_width": None}
@@ -1010,11 +1011,10 @@ def _math(body, block=False):
         return _math_fallback(raw)
     if block:
         return "#mimath(`%s`)" % raw
-    # 行内叠分式告警：\frac 里再套 / 或 \frac，分母会被缩到很小
+    # 行内叠分式：\frac 里再套 / 或 \frac，分母会被缩到 70% 出头。
+    # 不逐条报警（一份讲义能出十几条，会把真错误淹掉），只在 convert_checked 汇总一条。
     if "\\frac" in raw and (raw.count("\\frac") > 1 or "/" in raw):
-        WARNINGS.append(
-            "行内公式里有嵌套分式，分母会被缩到正文的 70%% 出头，打印出来看不清：%s "
-            "。改用 $$...$$ 围成行间公式就恢复了。" % raw.strip()[:50])
+        _INLINE_FRAC.append(raw.strip()[:40])
     return "#mi(`\\textstyle %s`)" % raw
 
 def _math_fallback(raw):
@@ -3671,6 +3671,7 @@ def _strip(html):
 
 def convert(md):
     del WARNINGS[:]
+    del _INLINE_FRAC[:]
     md = preprocess(md)
     ast = md_to_ast(md)
     r = R()
@@ -3681,6 +3682,11 @@ def convert(md):
 def convert_checked(md):
     """返回 (typst源码, 警告列表)。警告非空说明输入有问题但没报错。"""
     out = convert(md)
+    if _INLINE_FRAC:
+        WARNINGS.append(
+            "行内嵌套分式 %d 处（如 %s），行内会被缩到正文 70%% 出头，打印偏小。"
+            "改成 $$...$$ 行间公式就行；只是可读性提示，不算版式错误。"
+            % (len(_INLINE_FRAC), _INLINE_FRAC[0]))
     return out, list(WARNINGS)
 
 
