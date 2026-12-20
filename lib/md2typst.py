@@ -734,9 +734,9 @@ def preprocess(md):
     # ============================================================
     _draws = []
     def _stash_draw(mm):
-        _draws.append(mm.group(1))
+        _draws.append((mm.group(1).lower(), mm.group(2)))
         return chr(0xE002) + str(len(_draws) - 1) + chr(0xE003)
-    md = _re.sub(r"(?ms)^:::\s*(?:draw|typst)[ \t]*\n(.*?)^:::[ \t]*$",
+    md = _re.sub(r"(?ms)^:::\s*(draw|typst|circuit|ohmage)[ \t]*\n(.*?)^:::[ \t]*$",
                  _stash_draw, md)
     # 正文里的学科图形调用：整段暂存成 PUA 占位符，不让 pandoc 把参数里的
     # 空格切碎（#mol(width:26mm)[H2O] 会被拆成多个 Str，行内就拼不回去了）。
@@ -883,10 +883,10 @@ def preprocess(md):
     # 还原 draw 块：内部转成 {=typst}，交给 _div 原样输出
     def _unstash_draw(mm):
         i = int(mm.group(1))
-        _b = _draws[i]
+        _kind, _b = _draws[i]
         m2 = _re.search(r"(?ms)^```(?:typ|typst)?[ \t]*\n(.*?)^```[ \t]*$", _b)
         _code = m2.group(1) if m2 else _b
-        return (chr(10) + "::: {.draw}" + chr(10) + chr(10) + "```{=typst}"
+        return (chr(10) + "::: {." + _kind + "}" + chr(10) + chr(10) + "```{=typst}"
                 + chr(10) + _code.rstrip() + chr(10) + "```" + chr(10) + chr(10)
                 + ":::" + chr(10))
     # 白名单外、但长得像调用的片段：点名告警，否则用户以为图没渲出来。
@@ -2804,7 +2804,7 @@ class R:
 
         # 空组件：有 ::: xxx 但没有内容，几乎肯定是忘写数据行
         _EMPTY_OK = ("pagebreak", "toc", "no-break", "nobreak", "keep", "keep-together",
-                     "fx", "effect", "noise", "wave", "draw", "typst",
+                     "fx", "effect", "noise", "wave", "draw", "typst", "circuit", "ohmage", "graphpaper", "gridpaper",
  "keeptable", "keep-table", "table-keep", "tbl-keep")
         # 头部带同行文字的组件（::: capsule 标题 / ::: qrcode 网址）不算空块
         _has_head = bool(self._head_text(cls, kvs, skip=1))
@@ -2894,6 +2894,16 @@ class R:
             self.o.append(self._timeline(inner, cls, kvs) + "\n\n")
         elif name == "steps":
             self.o.append(self._steps(inner) + "\n\n")
+        elif name in ("tasklist", "tasks", "choice", "choices"):
+            self.o.append(self._tasklist(inner, cls, kvs, name) + chr(10) * 2)
+        elif name in ("vartable", "signtable", "sign-table"):
+            self.o.append(self._vartable(inner, cls, kvs) + chr(10) * 2)
+        elif name in ("graphpaper", "gridpaper"):
+            self.o.append(self._graphpaper(inner, cls, kvs) + chr(10) * 2)
+        elif name in ("epigraph", "motto"):
+            self.o.append(self._epigraph(inner, cls, kvs) + chr(10) * 2)
+        elif name in ("circuit", "ohmage"):
+            self.o.append(self._rawtypst(inner, name, "@preview/ohmage:26.12.6") + chr(10) * 2)
         elif name == "defs":
             self.o.append(self._defs(inner) + "\n\n")
         elif name == "pagebreak":
@@ -3029,6 +3039,223 @@ class R:
             self.o.append("#block(above: 6pt, below: 6pt)[\n%s\n]\n\n" % sub.out().strip())
 
     # ---- 行提取：统一三元组 (kind, inlines, level) ----
+    # ---------- 扩展组件（v2.9.0）：tasklist / vartable / graphpaper / epigraph ----------
+    def _tasklist(self, blocks, cls, kvs, name="tasklist"):
+        """多栏题目/选项（taskize）：每行一项。kvs: cols/label/flow/start。"""
+        items = []
+        for kind, payload, _lv in self._lines(blocks or []):
+            if kind != "line":
+                continue
+            txt = self.ins(payload).strip()
+            if not txt:
+                continue
+            items.append(txt)
+        if not items:
+            WARNINGS.append("::: %s 里没有任何题目/选项，渲染出来是空块" % name)
+            return ""
+        cols = kvs.get("cols") or kvs.get("columns") or kvs.get("data-cols")
+        if not cols:
+            _t = str(kvs.get("data-title") or kvs.get("title") or "").strip()
+            if _t.isdigit():
+                cols = _t
+        try:
+            cols_n = int(str(cols).strip()) if cols else 2
+        except Exception:
+            WARNINGS.append("tasklist cols=%s 不是数字，已用 2" % cols)
+            cols_n = 2
+        if cols_n < 1 or cols_n > 6:
+            WARNINGS.append("tasklist cols=%s 超出 1~6，已钳到边界" % cols_n)
+            cols_n = max(1, min(6, cols_n))
+        lab = kvs.get("label") or kvs.get("data-label") or "a)"
+        flow = str(kvs.get("flow") or "horizontal").lower()
+        if flow not in ("horizontal", "vertical"):
+            flow = "horizontal"
+        st = kvs.get("start") or "1"
+        try:
+            st = int(str(st).strip())
+        except Exception:
+            st = 1
+        _cells = ["[" + x + "]" + "," for x in items]
+        _tuple = "(" + chr(10) + chr(10).join(_cells) + chr(10) + ")"
+        return ("#tasklist(%s, columns: %d, label: %s, flow: %s, start: %d)"
+                % (_tuple, cols_n, q(lab), q(flow), st))
+        
+    def _vartable(self, blocks, cls, kvs):
+        """变号表/单调性表（functable）：每行 `表达式|零点|符号`。
+        零点支持 `1`、`p:2`(=pole) 多个用逗号；符号用 `-,+`。
+        kvs: summary=f'(x)  var=f(x)  start=-oo  end=+oo  vals=-1:$2$,1:$-2'"""
+        factors = []
+        for kind, payload, _lv in self._lines(blocks or []):
+            if kind != "line":
+                continue
+            parts = self._split_pipe(payload)
+            if not parts:
+                continue
+            expr = self.ins(parts[0]).strip()
+            zs = self._text(parts[1]).strip() if len(parts) > 1 else ""
+            sg = self._text(parts[2]).strip() if len(parts) > 2 else ""
+            if not expr:
+                continue
+            _zitems = []
+            if zs:
+                for tok in zs.replace("，", ",").split(","):
+                    tk = tok.strip()
+                    if not tk:
+                        continue
+                    pole = False
+                    if tk.startswith("p:") or tk.startswith("pole:"):
+                        pole = True
+                        tk = tk.split(":", 1)[1].strip()
+                    try:
+                        num = float(tk)
+                    except Exception:
+                        WARNINGS.append("vartable 的零点 %s 不是数字，已跳过" % tk[:20])
+                        continue
+                    one = "(value: $%s$, approx: %s" % (tk, ("%g" % num))
+                    if pole:
+                        one += ", pole: true"
+                    one += ")"
+                    _zitems.append(one)
+            _sitems = []
+            if sg:
+                for tok in sg.replace("，", ",").split(","):
+                    tv = tok.strip()
+                    if tv:
+                        _sitems.append(q(tv))
+            if not _sitems:
+                WARNINGS.append("vartable 的因子 %s 没写符号（第三段），已按 + 处理" % expr[:30])
+                _sitems = [q("+")]
+            factors.append("(expr: [%s], zeros: (%s,), signs: (%s,))" % (expr, ", ".join(_zitems), ", ".join(_sitems)))
+        if not factors:
+            WARNINGS.append("::: vartable 里没有因子行，渲染出来是空块。写法：表达式|零点|符号（如 x-1|1|-,+）")
+            return ""
+        args = ["factors: (%s,)" % ", ".join(factors)]
+        sm = kvs.get("summary") or kvs.get("data-summary")
+        if sm:
+            args.append("summary-label: [%s]" % self._kv_content(sm))
+        vr = kvs.get("var") or kvs.get("variation") or kvs.get("data-var")
+        if vr:
+            args.append("variation: true")
+            args.append("variation-label: [%s]" % self._kv_content(vr))
+        for _k, _ak in (("start", "start-value"), ("end", "end-value")):
+            _v = kvs.get(_k) or kvs.get("data-" + _k)
+            if _v:
+                args.append("%s: [%s]" % (_ak, self._kv_content(_v)))
+        _vals = kvs.get("vals") or kvs.get("data-vals")
+        if _vals:
+            _vi = []
+            for _tok in str(_vals).split(","):
+                _tk = _tok.strip()
+                if ":" not in _tk:
+                    continue
+                _at, _lb = _tk.split(":", 1)
+                try:
+                    _af = float(_at)
+                except Exception:
+                    continue
+                _vi.append("(at: %g, label: [%s])" % (_af, self._kv_content(_lb)))
+            if _vi:
+                args.append("variation-values: (%s)" % ", ".join(_vi))
+        return "#vartable(%s)" % ", ".join(args)
+        
+    def _graphpaper(self, blocks, cls, kvs):
+        """方格坐标纸（quadrille）。kvs: x="(-3,3)" y="(-2,5)" step=1 minor=5 scale=6mm axes=origin grid=true"""
+        def _rng(v):
+            """校验 "(-3, 3)" 这种区间写法，非法就返回 None。"""
+            _m = _re.match(r"^\(\s*(-?[0-9.]+)\s*,\s*(-?[0-9.]+)\s*\)$", str(v).strip())
+            if not _m:
+                return None
+            return "(%s, %s)" % (_m.group(1), _m.group(2))
+        args = []
+        for _k in ("x", "y"):
+            _v = kvs.get(_k) or kvs.get("data-" + _k)
+            if _v:
+                _r = _rng(_v)
+                if _r:
+                    args.append("%s: %s" % (_k, _r))
+                else:
+                    WARNINGS.append("graphpaper %s=%s 不是 (a,b) 区间，已忽略" % (_k, _v))
+        for _k in ("step", "x-step", "y-step", "minor", "x-minor", "y-minor", "ticks"):
+            _v = kvs.get(_k) or kvs.get("data-" + _k)
+            if _v and _re.match(r"^-?[0-9.]+$", str(_v).strip()):
+                args.append("%s: %s" % (_k, str(_v).strip()))
+        for _k in ("scale", "width", "height"):
+            _v = kvs.get(_k) or kvs.get("data-" + _k)
+            if not _v:
+                continue
+            _vs = str(_v).strip()
+            if _re.match(r"^[0-9]+(\.[0-9]+)?\s*(pt|mm|cm|em|in|%)$", _vs) or _vs == "auto":
+                args.append("%s: %s" % (_k, _vs))
+            else:
+                WARNINGS.append("graphpaper %s=%s 不是合法长度（如 6mm / 100%%），已忽略" % (_k, _vs))
+        _ax = str(kvs.get("axes") or "origin").strip().lower()
+        if _ax in ("origin", "edge", "none"):
+            args.append("axes: %s" % q(_ax))
+        _gr = str(kvs.get("grid") or "true").strip().lower()
+        args.append("grid: %s" % ("false" if _gr in ("false", "0", "no") else "true"))
+        for _k, _ak in (("x-label", "x-label"), ("xlabel", "x-label"), ("y-label", "y-label"), ("ylabel", "y-label")):
+            _v = kvs.get(_k) or kvs.get("data-" + _k)
+            if _v:
+                args.append("%s: [%s]" % (_ak, self._kv_content(_v)))
+        return "#graphbox((), %s)" % ", ".join(args)
+        
+    def _kv_content(self, v):
+        """kv 值转成 Typst 内容：$...$ 走 LaTeX→Typst（mitex），其余当文字转义。
+        不能直接给 esc 过：esc 会把 LaTeX 反斜杠变双反斜杠，$lpha$ 直接报未知变量。"""
+        _s = str(v).strip()
+        if len(_s) >= 2 and _s.startswith("$") and _s.endswith("$"):
+            return _math(_s[1:-1])
+        return esc(_s)
+        
+    def _epigraph(self, blocks, cls, kvs):
+        """题记/边缘引言（cartouche）。kvs: by, from, style(plain/classic/bar/ruled/marked), pos(top-end 等)"""
+        segs = []
+        for kind, payload, _lv in self._lines(blocks or []):
+            if kind == "line":
+                segs.append(self.ins(payload))
+        body = (" #" + "linebreak() ").join(x for x in segs if x.strip())
+        if not body.strip():
+            WARNINGS.append("::: epigraph 里没有正文，渲染出来是空块")
+            return ""
+        args = []
+        _by = kvs.get("by") or kvs.get("author") or kvs.get("data-by")
+        if _by:
+            args.append("by: [%s]" % self._kv_content(_by))
+        _fr = kvs.get("from") or kvs.get("data-from")
+        if _fr:
+            args.append("from: [%s]" % self._kv_content(_fr))
+        _st = str(kvs.get("style") or "classic").strip().lower()
+        if _st not in ("plain", "classic", "bar", "ruled", "marked"):
+            WARNINGS.append("epigraph style=%s 不认识（可选 plain/classic/bar/ruled/marked），已用 classic" % _st)
+            _st = "classic"
+        args.append("style: %s" % q(_st))
+        _pos = str(kvs.get("pos") or kvs.get("position") or "").strip().lower()
+        if _pos in ("top", "bottom", "top-end", "top-start", "bottom-end", "bottom-start"):
+            _pt = _pos.replace("-", " + ")
+            args.append("position: %s" % _pt)
+        _fl = str(kvs.get("float") or "false").strip().lower()
+        if _fl not in ("false", "0", "no", ""):
+            args.append("float: true")
+        _an = str(kvs.get("anchor") or "").strip().lower()
+        if _an in ("area", "page"):
+            args.append("anchor: %s" % q(_an))
+        return "#epibox([%s], %s)" % (body, ", ".join(args))
+        
+    def _rawtypst(self, blocks, name, imp):
+        """code-block 直通 + 预置 import（circuit 用）。"""
+        _src = None
+        for _b in (blocks or []):
+            if not isinstance(_b, dict):
+                continue
+            _bt = _b.get("t")
+            _c = _b.get("c") or []
+            if _bt in ("RawBlock", "CodeBlock") and len(_c) >= 2:
+                _src = _c[1]
+                break
+        if _src is None:
+            WARNINGS.append("::: %s 里没找到代码块。写法：单独一行 ::: %s，空行，再写 ```typ 包住代码，最后单独一行 :::" % (name, name))
+            return ""
+        return ("#block(above: 9pt, below: 9pt)[" + chr(10) + "#import " + q(imp) + chr(10) + _src.strip() + chr(10) + "]")
     def _lines(self, blocks):
         res = []
         for b in blocks:
@@ -3049,6 +3276,10 @@ class R:
                 items = c if t == "BulletList" else c[1]
                 for it in items:
                     res.extend(self._lines(it))
+            elif t == "LineBlock":
+                # 行首 | 的写法（pandoc 的 line block），每行一项
+                for ln in c:
+                    res.append(("line", ln, 0))
             elif t == "Header":
                 res.append(("head", c[2], c[0]))
             elif t == "HorizontalRule":
