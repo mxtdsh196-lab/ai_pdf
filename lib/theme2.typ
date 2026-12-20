@@ -10,6 +10,11 @@
 #import "@local/meander:0.4.6" as meander
 #import "@preview/mitex:0.2.7": mi, mimath
 #import "@local/basho:0.1.0": tate
+#import "@preview/taskize:0.2.13": tasks as tz-tasks
+#import "@preview/functable:0.2.1": sign-table as ft-sign-table
+#import "@preview/quadrille:0.1.0" as qd
+#import "@preview/cartouche:0.1.0": epigraph as car-epigraph
+#import "@preview/procrustes:0.1.0": flush-bottom as pr-flush, glue as pr-glue
 
 #let accent = cfg.accent
 #let accent2 = cfg.accent2
@@ -1647,3 +1652,30 @@
   })
 ]
 }
+
+// ============================================================
+// 扩展组件：外部 Typst 包包装（v2.9.0）
+// taskize / functable / quadrille / cartouche / procrustes
+// ============================================================
+// 多栏题目、选项列表（taskize）
+#let tasklist(items, columns: 2, label: "a)", flow: "horizontal", start: 1) = block(width: 100%, above: 6pt, below: 8pt)[
+  #tz-tasks(columns: columns, label: label, flow: flow, start: start)[
+    #for it in items { enum.item(it) }
+  ]
+]
+// 变号表 / 单调性表（functable）
+#let vartable(..args) = block(width: 100%, above: 6pt, below: 8pt)[
+  #ft-sign-table(..args)
+]
+// 方格坐标纸函数图（quadrille）
+#let graphbox(els, x: auto, y: auto, scale: auto, width: 100%, step: auto, minor: none, axes: "origin", grid: true, x-label: none, y-label: none) = block(width: 100%, above: 6pt, below: 8pt)[
+  #qd.graph(x: x, y: y, scale: scale, width: width, step: step, minor: minor, axes: axes, grid: grid, x-label: x-label, y-label: y-label, ..els)
+]
+// 题记 / 边缘引言（cartouche）
+#let epibox(body, by: none, from: none, style: "classic", position: auto, anchor: "area", float: false) = car-epigraph(body, by: by, from: from, style: style, position: position, anchor: anchor, float: float)
+// 页底齐平（procrustes）：由 core 按 flush_bottom 参数决定是否 #show
+// 用 .with 绑定参数：pr-flush 的 body 是第一个位置参，只能这样喂给 #show
+#let flush-doc = pr-flush.with(
+  paragraphs: pr-glue(0pt, plus: 1pt),
+  headings: level => (above: pr-glue(0pt, plus: 2pt), below: pr-glue(0pt, plus: 1pt)),
+)
