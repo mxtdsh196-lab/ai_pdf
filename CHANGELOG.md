@@ -1,3 +1,46 @@
+#2.9.1 相对 2.9.0 的变更
+> 体积 3213970 字节，sha256 e6661cfe85511b6b939808e04737c4fd66f9df3b01d2881adf10f7f7ff8acf22
+
+## 一、海报风拼贴能力（4 个新原语 + 2 个新图层）
+
+用户拿 4 张游戏立绘海报问「这种风格能不能实现」。结论：差 4 个原语。这一版补齐。
+
+- **text 图层 stroke=**（描边字/空心字）：`stroke=1.2pt` 或 `stroke=1.2pt:FFFFFF` 指定描边色。
+  海报大标题「BURN COMPLETELY」刚需。
+- **text 图层 rot=**（旋转字）：`rot=-6` 正值逆时针，用 Typst `#rotate(origin: center)`。
+- **新图层 `poly`**（实心多边形/色带）：`poly|0E7A5F|0,0 297,0 297,56 0,72`，第2段颜色、第3段顶点列。
+  可加 alpha= / w= / wc=。斜切色带、楔形、多边形遮罩都靠它。
+- **新图层 `tex`**（网点/条纹底纹）：`style=dot` 漫画网点 | `stripe` 斜线 | `cross` 十字格 | `vstripe` 竖条。
+  `gap=` 间距、`r=` 粗细、`angle=` 角度（仅 stripe）、`color=` 颜色。SVG pattern 实现，只画底纹不放文字。
+- **weight 可写 black**（特粗字重），海报大字用。
+
+## 二、踩到的 3 个坑（都实测复现了）
+
+- **size 段里混进 k=v 不报错**：`tex|22C55E|0,0|148,80 style=dot` 的 size 段是 `148,80 style=dot`，
+  旧代码 `_sz()` 只取 `148,80`、后面的参数当垃圾丢了，渲染出来全是默认点阵。
+  现补：size 里检测到 `=` → 把 k=v 拎到 extra 并 **warn 点名**（不静默）。
+- **SVG pattern 里不能写 `<g transform="rotate()">` 包一条超长线**：pattern 瓦片会裁掉出界部分，
+  实测只剩一圈点（stripe 画成了 dot）。改写能无缝拼接的斜线瓦片后正常。
+- **`<rect width="100%%">` 双百分号**：fxgen 的 % 格式化，写 `100%%` 才是字面 `100%`，多写一个就成了 `100%%`，
+  浏览器/typst 认不得这个属性值 → 整张纹理空白（warnings 为 0，只有看图才能发现）。已改成整数宽高。
+
+## 三、实测效果
+
+- 斜切三色带 + 绿网点 + 蓝斜纹 + 白描边斜体大标题 + 旋转「She's so pretty」 → 与参考图同类风格
+- 4 种 tex 样式（dot / stripe / cross / vstripe）分格排版，全部正常
+- 渲染 110dpi PNG 逐张看过，layout_check clean
+
+## 四、组件文档同步
+
+- collage_doc 新增 poly / tex 两行示例 + 「【v2.9.1 新图层】」说明段
+- text 图层说明加 stroke= / rot= / weight=black
+- 组件数不变：40 类 / 86 个名字（poly and tex 是 collage 的图层，不是新组件）
+
+## 五、联网与权限
+
+**无变化**。
+
+---
 #2.9.0 相对 2.8.3 的变更
 > 体积 3203096 字节，sha256 019d36701c9be9d6220d12eefec6a3223f76a0eb5b2b7d27393efec480bfafab
 
