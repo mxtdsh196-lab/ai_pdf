@@ -1,15 +1,23 @@
 "use strict";
-// PDF 排版面板：管理 ai_pdf 的预选方案
+// PDF 排版面板：管理 ai_pdf 的预选方案（prompt 排版提示词 + params 参数）
 // 数据源：ai_pdf:pdf_presets (action=list/save/delete)
-// 当前选中的方案存本地文件（面板自己管理）
 Object.defineProperty(exports, "__esModule", { value: true });
 
 const CURRENT_FILE = "/sdcard/Download/Operit/projects/ai-pdf/current_preset.txt";
 const CARD = { fillMaxWidth: true, shape: { cornerRadius: 10 }, containerColor: "surfaceVariant", alpha: 0.5 };
 
+const THEMES = [
+    ["report", "报告"], ["handout", "讲义"], ["resume", "简历"],
+    ["editorial", "杂志"], ["minimal", "极简"], ["certificate", "证书"], ["slide", "幻灯片"]
+];
+const PALETTES = [
+    ["blue", "蓝"], ["ink", "墨黑"], ["forest", "森绿"],
+    ["clay", "陶土"], ["plum", "梅紫"], ["gold", "金曜"]
+];
+
 function st(ctx, key, init) {
     const r = ctx.useState(key, init);
-    return { v: r[0], set: r[1], key: key };
+    return { v: r[0], set: r[1] };
 }
 function card(ctx, kids) {
     return ctx.UI.Surface(CARD, [
@@ -26,27 +34,42 @@ function head(ctx, icon, text) {
 function tip(ctx, t) {
     return ctx.UI.Text({ text: t, style: "bodySmall", color: "onSurface" });
 }
-function proto(s) {
-    try { return String(s || ""); } catch (e) { return ""; }
+function pstr(s) {
+    try { return String(s == null ? "" : s); } catch (e) { return ""; }
+}
+function chipGroup(ctx, list, cur, onPick) {
+    return ctx.UI.Row({ spacing: 6, padding: { vertical: 2 } }, list.map(function (p) {
+        const on = cur === p[0];
+        return ctx.UI.Button({
+            onClick: function () { onPick(p[0]); },
+            containerColor: on ? "primary" : "surfaceVariant"
+        }, [ctx.UI.Text({ text: p[1], color: on ? "onPrimary" : "onSurface" })]);
+    }));
 }
 
 function Screen(ctx) {
     const list = st(ctx, "pp_list", "");
     const cur = st(ctx, "pp_cur", "");
     const msg = st(ctx, "pp_msg", "");
+    const loaded = st(ctx, "pp_loaded", false);
+
+    // 新建/编辑表单
     const nameV = st(ctx, "pp_name", "");
     const aliasV = st(ctx, "pp_alias", "");
-    const paramsV = st(ctx, "pp_params", "{}");
+    const promptV = st(ctx, "pp_prompt", "");
     const noteV = st(ctx, "pp_note", "");
-    const loaded = st(ctx, "pp_loaded", false);
-    const editName = st(ctx, "pp_editname", "");
+    const themeV = st(ctx, "pp_theme", "report");
+    const palV = st(ctx, "pp_palette", "blue");
+    const marginV = st(ctx, "pp_margin", "");
+    const sizeV = st(ctx, "pp_size", "");
+    const pageV = st(ctx, "pp_page", "");
+    const extraV = st(ctx, "pp_extra", "{}");
+    const editingV = st(ctx, "pp_editing", "");
 
     async function refresh() {
         try {
             const r = await ctx.callTool("ai_pdf:pdf_presets", { action: "list" });
-            let data = r;
-            if (r && r.data !== undefined) data = r.data;
-            if (r && r.success === false && !data) { msg.set("读取失败：" + proto(r.error || r)); return; }
+            const data = (r && r.data !== undefined) ? r.data : r;
             const arr = (data && data.presets) || [];
             list.set(JSON.stringify(arr));
             try {
@@ -55,23 +78,47 @@ function Screen(ctx) {
             } catch (e) { }
             msg.set("共 " + arr.length + " 个方案");
         } catch (e) {
-            msg.set("读取失败：" + proto(e && e.message ? e.message : e));
+            msg.set("读取失败：" + pstr(e && e.message ? e.message : e));
         }
+    }
+
+    function fillForm(p) {
+        editingV.set(p.name || "");
+        nameV.set(p.name || "");
+        aliasV.set((p.aliases || []).join(","));
+        promptV.set(p.prompt || "");
+        noteV.set(p.note || "");
+        const kvs = p.params || {};
+        themeV.set(String(kvs.theme || "report"));
+        palV.set(String(kvs.palette || "blue"));
+        marginV.set(String(kvs.margin || ""));
+        sizeV.set(String(kvs.base_size || ""));
+        pageV.set(String(kvs.page_size || ""));
+        const rest = {};
+        Object.keys(kvs).forEach(function (k) {
+            if (["theme", "palette", "margin", "base_size", "page_size"].indexOf(k) < 0) rest[k] = kvs[k];
+        });
+        extraV.set(JSON.stringify(rest));
+        msg.set("已载入「" + (p.name || "") + "」，改完点保存会覆盖同名方案");
     }
 
     async function save() {
         const nm = nameV.v.trim();
         if (!nm) { msg.set("方案名不能为空"); return; }
-        let pj = {};
-        try { pj = JSON.parse(paramsV.v || "{}"); } catch (e) { msg.set("params 不是合法 JSON"); return; }
+        let rest = {};
+        try { rest = JSON.parse(extraV.v || "{}"); } catch (e) { msg.set("高级参数不是合法 JSON"); return; }
+        const params = Object.assign({}, rest, { theme: themeV.v, palette: palV.v });
+        if (marginV.v.trim()) params.margin = marginV.v.trim();
+        if (sizeV.v.trim()) params.base_size = sizeV.v.trim();
+        if (pageV.v.trim()) params.page_size = pageV.v.trim();
         try {
-            const r = await ctx.callTool("ai_pdf:pdf_presets", {
+            await ctx.callTool("ai_pdf:pdf_presets", {
                 action: "save", name: nm, aliases: aliasV.v || "",
-                params: JSON.stringify(pj), note: noteV.v || ""
+                params: JSON.stringify(params), prompt: promptV.v || "", note: noteV.v || ""
             });
             msg.set("已保存：" + nm);
             await refresh();
-        } catch (e) { msg.set("保存失败：" + proto(e && e.message ? e.message : e)); }
+        } catch (e) { msg.set("保存失败：" + pstr(e && e.message ? e.message : e)); }
     }
 
     async function del(nm) {
@@ -79,15 +126,15 @@ function Screen(ctx) {
             await ctx.callTool("ai_pdf:pdf_presets", { action: "delete", name: nm });
             msg.set("已删除：" + nm);
             await refresh();
-        } catch (e) { msg.set("删除失败：" + proto(e && e.message ? e.message : e)); }
+        } catch (e) { msg.set("删除失败：" + pstr(e && e.message ? e.message : e)); }
     }
 
     async function activate(nm) {
         try {
             await Tools.Files.write(CURRENT_FILE, nm, false, "android");
             cur.set(nm);
-            msg.set("当前方案设为：" + nm);
-        } catch (e) { msg.set("写入失败：" + proto(e && e.message ? e.message : e)); }
+            msg.set("当前方案：" + nm);
+        } catch (e) { msg.set("写入失败：" + pstr(e && e.message ? e.message : e)); }
     }
 
     let items = [];
@@ -96,49 +143,53 @@ function Screen(ctx) {
     const blocks = [];
     blocks.push(card(ctx, [
         head(ctx, "folder", "预选方案"),
-        tip(ctx, "方案里存的是一组 make_pdf 参数（theme/palette/page_size/字体/边距...）。对话里说「用方案一」AI 会按它出 PDF。"),
+        tip(ctx, "对话里说「用方案一」→ AI 按方案的提示词排版 + 参数出 PDF。"),
         ctx.UI.Row({ spacing: 8 }, [
-            ctx.UI.Button({ text: "刷新列表", onClick: function () { return refresh(); } }),
-            ctx.UI.Button({ text: "关闭当前方案", onClick: function () {
-                try { Tools.Files.write(CURRENT_FILE, "", false, "android"); cur.set(""); msg.set("已清空当前方案"); }
-                catch (e) { msg.set("清空失败：" + proto(e)); }
+            ctx.UI.Button({ text: "刷新", onClick: function () { return refresh(); } }),
+            ctx.UI.Button({ text: "清空当前方案", onClick: function () {
+                try { Tools.Files.write(CURRENT_FILE, "", false, "android"); cur.set(""); msg.set("已清空"); }
+                catch (e) { msg.set("清空失败"); }
             } })
         ]),
-        ctx.UI.Text({ text: "当前方案：" + (cur.v || "（未设置）"), style: "bodyMedium", fontWeight: "bold" }),
-        tip(ctx, "下面每一条点「设为当前」就把它写进 current_preset.txt")
+        ctx.UI.Text({ text: "当前方案：" + (cur.v || "（未设置）"), style: "bodyMedium", fontWeight: "bold" })
     ]));
 
     if (items.length === 0) {
-        blocks.push(card(ctx, [
-            tip(ctx, "还没有预选方案。在下面「新建方案」里填一个名字（如「方案一」）然后保存。")
-        ]));
+        blocks.push(card(ctx, [tip(ctx, "还没有方案。在下面「新建方案」填名字、选主题、写提示词，再保存。")]));
     }
 
-    for (let i = 0; i < items.length; i++) {
-        const p = items[i] || {};
-        const nm = String(p.name || "");
-        const as = (p.aliases || []).join(", ");
-        const ps = JSON.stringify(p.params || {});
+    items.forEach(function (p) {
+        const nm = pstr(p.name);
+        const ps = p.params || {};
         const isCur = cur.v === nm;
         blocks.push(card(ctx, [
             ctx.UI.Text({ text: (isCur ? "✓ " : "") + nm, style: "titleMedium", fontWeight: "bold" }),
-            tip(ctx, "别名：" + (as || "（无）")),
-            tip(ctx, "参数：" + ps),
-            p.note ? tip(ctx, "备注：" + p.note) : tip(ctx, ""),
+            tip(ctx, "主题 " + pstr(ps.theme) + " / 配色 " + pstr(ps.palette) + (ps.page_size ? " / " + pstr(ps.page_size) : "")),
+            p.prompt ? tip(ctx, "提示词：" + pstr(p.prompt).slice(0, 90)) : tip(ctx, "（无提示词）"),
+            p.note ? tip(ctx, "备注：" + pstr(p.note)) : tip(ctx, ""),
             ctx.UI.Row({ spacing: 8 }, [
-                ctx.UI.Button({ text: isCur ? "已设为当前" : "设为当前", onClick: function () { return activate(nm); } }),
+                ctx.UI.Button({ text: isCur ? "已设当前" : "设为当前", onClick: function () { return activate(nm); } }),
+                ctx.UI.Button({ text: "载入编辑", onClick: function () { fillForm(p); } }),
                 ctx.UI.Button({ text: "删除", onClick: function () { return del(nm); } })
             ])
         ]));
-    }
+    });
 
     blocks.push(card(ctx, [
-        head(ctx, "add", "新建方案"),
+        head(ctx, "add", editingV.v ? ("编辑：" + editingV.v) : "新建方案"),
         ctx.UI.TextField({ label: "方案名", value: nameV.v, onValueChange: nameV.set, singleLine: true }),
         ctx.UI.TextField({ label: "别名（逗号分隔，如：方案1,导数讲义）", value: aliasV.v, onValueChange: aliasV.set, singleLine: true }),
-        ctx.UI.TextField({ label: "参数 JSON", value: paramsV.v, onValueChange: paramsV.set, minLines: 2, maxLines: 6 }),
+        tip(ctx, "主题（版式）"),
+        chipGroup(ctx, THEMES, themeV.v, function (k) { themeV.set(k); }),
+        tip(ctx, "配色"),
+        chipGroup(ctx, PALETTES, palV.v, function (k) { palV.set(k); }),
+        ctx.UI.TextField({ label: "页边距（如 12mm 11mm，留空用主题默认）", value: marginV.v, onValueChange: marginV.set, singleLine: true }),
+        ctx.UI.TextField({ label: "正文字号（如 10pt）", value: sizeV.v, onValueChange: sizeV.set, singleLine: true }),
+        ctx.UI.TextField({ label: "纸张（a4/b5/a5/letter，留空用 a4）", value: pageV.v, onValueChange: pageV.set, singleLine: true }),
+        tip(ctx, "提示词（给 AI 的排版规则，如「减少留白、能并排就并排、横排版」）"),
+        ctx.UI.TextField({ label: "排版提示词", value: promptV.v, onValueChange: promptV.set, minLines: 3, maxLines: 8 }),
         ctx.UI.TextField({ label: "备注", value: noteV.v, onValueChange: noteV.set, singleLine: true }),
-        tip(ctx, "例：{\"theme\":\"handout\",\"palette\":\"ink\",\"page_size\":\"b5\"}"),
+        ctx.UI.TextField({ label: "高级参数 JSON（其他 make_pdf 参数，如 leading/font_body）", value: extraV.v, onValueChange: extraV.set, minLines: 2, maxLines: 5 }),
         ctx.UI.Button({ text: "保存方案", fillMaxWidth: true, onClick: function () { return save(); } })
     ]));
 
