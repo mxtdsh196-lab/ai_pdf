@@ -498,6 +498,25 @@ def read_md(a):
 
 
 def cmd_build(a):
+    # 预设方案：a["preset"] 可以是名字或别名（如「方案一」）。
+    # 合并规则：用户显式传的非空值优先；preset 只补空缺。
+    _preset_name = a.get("preset") or a.get("preset_name") or a.get("plan")
+    if _preset_name:
+        _pp = find_preset(_preset_name)
+        if _pp is None:
+            PARAM_WARN.append(
+                "preset=%s 找不到；调 pdf_presets action=list 看有哪些方案。本次按无预设走"
+                % str(_preset_name)[:40])
+        else:
+            _pv = _pp.get("params") or {}
+            for _k2, _v2 in _pv.items():
+                if _k2 not in ("output_path", "content", "input_path") and (a.get(_k2) is None or a.get(_k2) == ""):
+                    a[_k2] = _v2
+            try:
+                if isinstance(a.get("extra_typst"), str) and a["extra_typst"]:
+                    pass
+            except Exception:
+                pass
     sys.path.insert(0, HERE)
     del PARAM_WARN[:]
     check_font(a, 'font_body')
@@ -1257,6 +1276,45 @@ def cmd_lint(a):
                            msg='页面尺寸不一致：%s' % ', '.join('%sx%s' % t for t in sorted(set(sizes))[:3]),
                            fix='多为混入了不同纸张来源的页；检查 page_size 是否统一'))
 
+    # ⑦ 页面填充度（纯信息，不进 errors/warns、不影响 clean 判定）
+    # 用户要求：只提醒，不带有倾向 —— 只报数字与占比，不给 fix、不定级别。
+    # 算法：页面切 12x16 格，统计有内容的格占比（文字 / 图形 / 图片 bbox）。
+    fill_stats = []
+    try:
+        GW, GH = 12, 16
+        for i in range(n):
+            pg = doc[i]
+            r = pg.rect
+            cells = set()
+            def _mark(x0, y0, x1, y1):
+                for cy in range(max(0, int(y0 / r.height * GH)), min(GH - 1, int(y1 / r.height * GH)) + 1):
+                    for cx in range(max(0, int(x0 / r.width * GW)), min(GW - 1, int(x1 / r.width * GW)) + 1):
+                        cells.add((cy, cx))
+            for b in pg.get_text("blocks"):
+                if len(b) >= 4:
+                    _mark(b[0], b[1], b[2], b[3])
+            try:
+                for dr in pg.get_drawings():
+                    rr = dr.get("rect")
+                    if rr:
+                        _mark(rr.x0, rr.y0, rr.x1, rr.y1)
+            except Exception:
+                pass
+            try:
+                for ii in pg.get_image_info():
+                    rr = ii.get("bbox")
+                    if rr:
+                        _mark(rr[0], rr[1], rr[2], rr[3])
+            except Exception:
+                pass
+            fill = round(len(cells) * 100.0 / (GW * GH))
+            _one = dict(page=i + 1, fill_pct=fill)
+            if fill < 25 or fill > 88:
+                _one["flag"] = "low" if fill < 25 else "high"
+            fill_stats.append(_one)
+    except Exception:
+        fill_stats = []
+
     # ⑥ 字体未嵌入
     try:
         bad_fonts = []
@@ -1277,6 +1335,7 @@ def cmd_lint(a):
     errs = len([x for x in issues if x.get('level') == 'error'])
     warns = len([x for x in issues if x.get('level') == 'warn'])
     out(source=src, pages=total, scanned=n, errors=errs, warns=warns,
+        fill_stats=fill_stats if fill_stats else None,
         clean=(errs == 0), issues=issues)
 
 
@@ -1968,11 +2027,88 @@ def cmd_listfonts(a):
         query=q or None, hint="写 font_body / font_head 时从这里面挑，不要猜名字")
 
 
+PRESETS_FILE = "/sdcard/Download/Operit/projects/ai-pdf/presets.json"
+
+
+def _load_presets():
+    """读预设方案。文件不存在/损坏就返回空列表（不报错）。"""
+    try:
+        with open(PRESETS_FILE, "r", encoding="utf-8") as fh:
+            d = json.load(fh)
+        if isinstance(d, dict):
+            d = d.get("presets") or []
+        return [x for x in d if isinstance(x, dict) and x.get("name")]
+    except Exception:
+        return []
+
+
+def _save_presets(items):
+    os.makedirs(os.path.dirname(PRESETS_FILE), exist_ok=True)
+    with open(PRESETS_FILE, "w", encoding="utf-8") as fh:
+        json.dump({"presets": items}, fh, ensure_ascii=False, indent=2)
+
+
+def find_preset(key):
+    """按名字/别名找方案。key 忽略大小写与空白。"""
+    if not key:
+        return None
+    k0 = str(key).strip().lower()
+    for p in _load_presets():
+        names = [str(p.get("name") or "")] + [str(x) for x in (p.get("aliases") or [])]
+        if any(k0 == n.strip().lower() for n in names if n):
+            return p
+    return None
+
+
+def cmd_presets(a):
+    """预设方案：列/看/存/删。方案名可自定义，aliases 可写「方案一」「导数讲义」等。"""
+    act = str(a.get("action") or "list").strip().lower()
+    items = _load_presets()
+    if act == "list":
+        out(count=len(items), presets=[dict(name=p.get("name"), aliases=p.get("aliases") or [],
+            params=p.get("params") or {}, note=p.get("note") or "") for p in items])
+    if act == "get":
+        p = find_preset(a.get("name") or a.get("key"))
+        if not p:
+            err("没有名为 %r 的预设方案。先调 pdf_presets action=list 看有哪些" % (a.get("name") or a.get("key")))
+        out(preset=p)
+    if act == "delete":
+        key = str(a.get("name") or a.get("key") or "").strip()
+        n0 = len(items)
+        items = [p for p in items if str(p.get("name")) != key]
+        if len(items) == n0:
+            err("没有名为 %r 的预设方案，未删除" % key)
+        _save_presets(items)
+        out(deleted=key, count=len(items))
+    if act in ("save", "set", "add"):
+        name = str(a.get("name") or "").strip()
+        if not name:
+            err("保存预设必须给 name")
+        aliases = a.get("aliases")
+        if isinstance(aliases, str):
+            aliases = [x.strip() for x in aliases.split(",") if x.strip()]
+        params = a.get("params") or {}
+        if isinstance(params, str):
+            try:
+                params = json.loads(params)
+            except Exception:
+                err("params 不是合法 JSON 对象")
+        if not isinstance(params, dict):
+            err("params 必须是 JSON对象（如 {\"theme\":\"handout\",\"palette\":\"ink\"}）")
+        one = dict(name=name, aliases=[str(x) for x in (aliases or [])],
+            params=params, note=str(a.get("note") or ""))
+        items = [p for p in items if str(p.get("name")) != name]
+        items.append(one)
+        _save_presets(items)
+        out(saved=one, count=len(items))
+    err("action 只支持 list / get / save / delete，收到 %r" % act)
+
+
 TABLE = {'xray': cmd_xray, 'lint': cmd_lint, 'fontcov': cmd_fontcov, 'matchfont': cmd_matchfont,
         'fontcheck': cmd_fontcheck, 'listfonts': cmd_listfonts, 'splitoutline': cmd_splitoutline,
         'stamp': cmd_stamp, 'encrypt': cmd_encrypt, 'decrypt': cmd_decrypt,
         'optimize': cmd_optimize, 'importdoc': cmd_importdoc, 'batch': cmd_batch,
-        'build': cmd_build, 'preview': cmd_preview, 'info': cmd_info, 'merge': cmd_merge, 'split': cmd_split, 'extract': cmd_extract, 'edit': cmd_edit, 'rotate': cmd_rotate, 'text': cmd_text, 'img2pdf': cmd_img2pdf, 'selfcheck': cmd_selfcheck}
+        'build': cmd_build, 'preview': cmd_preview, 'info': cmd_info, 'merge': cmd_merge, 'split': cmd_split, 'extract': cmd_extract, 'edit': cmd_edit, 'rotate': cmd_rotate, 'text': cmd_text, 'img2pdf': cmd_img2pdf, 'selfcheck': cmd_selfcheck, 'presets': cmd_presets}
 
 
 def main():
