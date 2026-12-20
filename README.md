@@ -18,6 +18,8 @@ Markdown ──► pandoc AST ──► Typst ──► PDF
 - 拼贴版面：整页自由叠放、异形裁剪、自动对比色、从网络取图
 - 真实可扫二维码，自研编码器
 - 自检三件套：`pdf_lint` 查几何、`pdf_xray` 反解结构、`render_pdf_preview` 看效果
+- 预选方案：`pdf_presets` 存「排版提示词 + 参数」，`make_pdf(preset="方案一")` 时把提示词原样回给 AI；主题可不选（走默认）
+- 配套工具箱面板（`ai_pdf_panel.toolpkg`）：按钮选主题/配色、写提示词、一键设为当前方案
 
 ## 使用
 
