@@ -93,6 +93,7 @@ PARAMS = [
  ('extra_typst', '追加原生 Typst代码（高级逃生口，默认不用）', False),
  ('preset', '预选方案名或别名（如「方案一」「导数讲义」）。' '方案里存了一组 make_pdf 参数；显式传的参数优先，preset 只补空缺。' '用 pdf_presets 工具管理方案', False),
  ('img_width', '图片默认宽度（不写 {width=...} 的图都用它）。如 70% / 12cm / 80mm；默认 100%（满版心）。单独某张图可用 {width=...} 覆盖', False),
+ ('flush_bottom', 'true 时每页底部齐平（LaTeX flushbottom）：把页底剩余空隙匀进段间距，页面更满。默认 false（不动原间距）', False),
 ]
 
 COMPONENTS = (
@@ -149,6 +150,12 @@ COMPONENTS = (
  '  别名：nobreak / no-break / keep-together / keeptable（只给表格用也行）。'
  '  ★块超过一页时会被压成文字重叠（比跨页难读）。工具会按估算高度报警，看到警告就去掉 keep 或拆两块。'
   '  ★别包超过一页的长表（约 24 行以上）：单页放不下时，放不下的行会被压成文字重叠，比跨页难读得多。工具会报警。'
+ '【v2.9 新组件】'
+ '::: tasklist cols=2 label=A) （多栏题目/选项：每行一项；cols=1~6；label 可写 a) / A) / 1) / (1) / i) / *；flow=vertical 竖排；start=1 起始号）'
+ '::: vartable summary=f(x) var=f(x) start=-oo end=+oo （变号表/单调性表：每行 表达式|零点|符号，如 |$x-1$|1|-,+|；零点多个用逗号；p:2 表示极值点；vals=-1:$2$,1:$-2$ 标极值）'
+ '::: graphpaper x="(-3,3)" y="(-2,5)" step=1 minor=5 scale=6mm （方格坐标纸；axes=origin|edge|none，grid=false，x-label/y-label，width/height）'
+ '::: epigraph by=Ada style=bar （题记/边缘引言：style=plain|classic|bar|ruled|marked；pos=top-end 等，float=true 占位）'
+ '::: circuit （电路图：代码块里写 #ohmage.circuit({...})，200+ 元件；写法同 zap，见 list_pdf_themes）'
  '【多栏/并排版面】不要从头到尾都竖着通下来。需要并排用这些：'
  '  ::: side2 … :::  等宽两栏；::: side3 … ::: 三等分'
  '  ::: side21 … ::: 宽左窄右 2:1，适合「正文 + 旁注」或「文字 + 图」'
@@ -422,7 +429,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.8.3',
+ 'version': '2.9.0',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -670,9 +677,15 @@ async function list_pdf_themes() {
  steps: '::: steps ┊每行一步',
  defs: '::: defs ┊术语|定义',
  pagebreak: '::: pagebreak',
- toc: '::: toc'
+ toc: '::: toc',
+ tasklist: '::: tasklist cols=2 label="A)" ┊每行一项（多栏题目/选项，cols=1~6）',
+ vartable: '::: vartable summary=f(x) var=f(x) start=-oo end=+oo ┊表达式|零点|符号 （变号表；零点多个逗号，p:2=极点）',
+ graphpaper: '::: graphpaper x="(-3,3)" y="(-2,5)" scale=6mm （方格坐标纸，可加 step/minor/axes/grid/x-label/y-label）',
+ epigraph: '::: epigraph by=Ada style=bar ┊正文 （题记/边缘引言；style=plain/classic/bar/ruled/marked）',
+ circuit: '::: circuit ┊```typ #ohmage.circuit({{...}}) ``` （电路图，200+ 元件）'
  },
- inline: '徽章 [重点]{.badge .primary}；高亮 ==文字=='
+inline: '徽章 [重点]{.badge .primary}；高亮 ==文字==',
+ circuit_hint: '电路图（ohmage）写法：::: circuit 里写 ```typ #ohmage.circuit({{ import ohmage: * ; node("A", (0,0)) ; resistor("r1", "A", (rel: (0,3)), i: $I$) }}) ``` —— 元件名 resistor/capacitor/inductor/battery/switch/lamp/fuse/diode/transistor/opamp，两端口元件可写两坐标或 (rel: 增量)；200+ 元件、IEC 和 IEEE/ANSI 风格（variant: "ieee"）'
  };
 }
 
@@ -939,6 +952,8 @@ _PREVIEW = [
     'preview/chemformula/0.1.3', 
     'preview/oxifmt/1.0.0',
     'preview/zap/0.6.0', 'preview/ctz-euclide/0.3.0', 'preview/quick-vertex/0.2.0', 'preview/conic-toan/0.4.2', 'preview/mitex/0.2.7',
+    'preview/taskize/0.2.13', 'preview/functable/0.2.1', 'preview/cartouche/0.1.0',
+    'preview/quadrille/0.1.0', 'preview/ohmage/26.12.6', 'preview/procrustes/0.1.0',
 ]
 # 解包根目录：/sdcard/Download/.ai_pdf_runtime/typst-packages
 # 文本包在 LIB/typst-libs 下，preview 包直接读运行时的 typst-packages
