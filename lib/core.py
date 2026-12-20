@@ -562,6 +562,9 @@ def cmd_build(a):
     except Exception as e:
         err('markdown conversion failed: %s' % e)
     parts = [make_cfg(a), theme, chr(10)]
+    # 页底齐平（procrustes）：显式要求才加，默认不动页面间距
+    if str(a.get('flush_bottom') or '').strip().lower() in ('true', '1', 'yes', 'on'):
+        parts.append('#show: flush-doc' + chr(10) * 2)
     if a.get('cover'):
         parts.append(make_cover(a, paint))
     title = a.get('title') or ''
