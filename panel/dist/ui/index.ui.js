@@ -7,7 +7,7 @@ const CURRENT_FILE = "/sdcard/Download/Operit/projects/ai-pdf/current_preset.txt
 const CARD = { fillMaxWidth: true, shape: { cornerRadius: 10 }, containerColor: "surfaceVariant", alpha: 0.5 };
 
 const THEMES = [
-    ["report", "报告"], ["handout", "讲义"], ["resume", "简历"],
+    ["", "不指定"], ["report", "报告"], ["handout", "讲义"], ["resume", "简历"],
     ["editorial", "杂志"], ["minimal", "极简"], ["certificate", "证书"], ["slide", "幻灯片"]
 ];
 const PALETTES = [
@@ -58,7 +58,7 @@ function Screen(ctx) {
     const aliasV = st(ctx, "pp_alias", "");
     const promptV = st(ctx, "pp_prompt", "");
     const noteV = st(ctx, "pp_note", "");
-    const themeV = st(ctx, "pp_theme", "report");
+    const themeV = st(ctx, "pp_theme", "");
     const palV = st(ctx, "pp_palette", "blue");
     const marginV = st(ctx, "pp_margin", "");
     const sizeV = st(ctx, "pp_size", "");
@@ -89,7 +89,7 @@ function Screen(ctx) {
         promptV.set(p.prompt || "");
         noteV.set(p.note || "");
         const kvs = p.params || {};
-        themeV.set(String(kvs.theme || "report"));
+        themeV.set(String(kvs.theme || ""));
         palV.set(String(kvs.palette || "blue"));
         marginV.set(String(kvs.margin || ""));
         sizeV.set(String(kvs.base_size || ""));
@@ -107,7 +107,9 @@ function Screen(ctx) {
         if (!nm) { msg.set("方案名不能为空"); return; }
         let rest = {};
         try { rest = JSON.parse(extraV.v || "{}"); } catch (e) { msg.set("高级参数不是合法 JSON"); return; }
-        const params = Object.assign({}, rest, { theme: themeV.v, palette: palV.v });
+        const params = Object.assign({}, rest);
+        if (themeV.v) params.theme = themeV.v;
+        if (palV.v) params.palette = palV.v;
         if (marginV.v.trim()) params.margin = marginV.v.trim();
         if (sizeV.v.trim()) params.base_size = sizeV.v.trim();
         if (pageV.v.trim()) params.page_size = pageV.v.trim();
@@ -164,7 +166,7 @@ function Screen(ctx) {
         const isCur = cur.v === nm;
         blocks.push(card(ctx, [
             ctx.UI.Text({ text: (isCur ? "✓ " : "") + nm, style: "titleMedium", fontWeight: "bold" }),
-            tip(ctx, "主题 " + pstr(ps.theme) + " / 配色 " + pstr(ps.palette) + (ps.page_size ? " / " + pstr(ps.page_size) : "")),
+            tip(ctx, "主题 " + (ps.theme ? pstr(ps.theme) : "不指定(走默认)") + " / 配色 " + pstr(ps.palette) + (ps.page_size ? " / " + pstr(ps.page_size) : "")),
             p.prompt ? tip(ctx, "提示词：" + pstr(p.prompt).slice(0, 90)) : tip(ctx, "（无提示词）"),
             p.note ? tip(ctx, "备注：" + pstr(p.note)) : tip(ctx, ""),
             ctx.UI.Row({ spacing: 8 }, [
@@ -179,7 +181,7 @@ function Screen(ctx) {
         head(ctx, "add", editingV.v ? ("编辑：" + editingV.v) : "新建方案"),
         ctx.UI.TextField({ label: "方案名", value: nameV.v, onValueChange: nameV.set, singleLine: true }),
         ctx.UI.TextField({ label: "别名（逗号分隔，如：方案1,导数讲义）", value: aliasV.v, onValueChange: aliasV.set, singleLine: true }),
-        tip(ctx, "主题（版式）"),
+        tip(ctx, "主题（可选，不选走默认 report）"),
         chipGroup(ctx, THEMES, themeV.v, function (k) { themeV.set(k); }),
         tip(ctx, "配色"),
         chipGroup(ctx, PALETTES, palV.v, function (k) { palV.set(k); }),
