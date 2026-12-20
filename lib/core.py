@@ -500,6 +500,7 @@ def read_md(a):
 def cmd_build(a):
     # 预设方案：a["preset"] 可以是名字或别名（如「方案一」）。
     # 合并规则：用户显式传的非空值优先；preset 只补空缺。
+    _cur_preset = None
     _preset_name = a.get("preset") or a.get("preset_name") or a.get("plan")
     if _preset_name:
         _pp = find_preset(_preset_name)
@@ -508,6 +509,7 @@ def cmd_build(a):
                 "preset=%s 找不到；调 pdf_presets action=list 看有哪些方案。本次按无预设走"
                 % str(_preset_name)[:40])
         else:
+            _cur_preset = _pp
             _pv = _pp.get("params") or {}
             for _k2, _v2 in _pv.items():
                 if _k2 not in ("output_path", "content", "input_path") and (a.get(_k2) is None or a.get(_k2) == ""):
@@ -679,7 +681,11 @@ def cmd_build(a):
     out(output=outpath, bytes=os.path.getsize(outpath), pages=pages,
         theme=pick_theme(a), palette=pal, engine='typst',
         warnings=allw if allw else None,
-        layout_check='%d 处问题' % len(_anom) if _anom else 'clean')
+        layout_check='%d 处问题' % len(_anom) if _anom else 'clean',
+        preset=(_cur_preset or {}).get("name"),
+        preset_prompt=(_cur_preset or {}).get("prompt") or None,
+        preset_params=(_cur_preset or {}).get("params") or None,
+        )
 
 
 def cmd_preview(a):
@@ -2066,7 +2072,7 @@ def cmd_presets(a):
     items = _load_presets()
     if act == "list":
         out(count=len(items), presets=[dict(name=p.get("name"), aliases=p.get("aliases") or [],
-            params=p.get("params") or {}, note=p.get("note") or "") for p in items])
+            params=p.get("params") or {}, prompt=p.get("prompt") or "", note=p.get("note") or "") for p in items])
     if act == "get":
         p = find_preset(a.get("name") or a.get("key"))
         if not p:
@@ -2096,7 +2102,8 @@ def cmd_presets(a):
         if not isinstance(params, dict):
             err("params 必须是 JSON对象（如 {\"theme\":\"handout\",\"palette\":\"ink\"}）")
         one = dict(name=name, aliases=[str(x) for x in (aliases or [])],
-            params=params, note=str(a.get("note") or ""))
+            params=params, prompt=str(a.get("prompt") or ""),
+            note=str(a.get("note") or ""))
         items = [p for p in items if str(p.get("name")) != name]
         items.append(one)
         _save_presets(items)
