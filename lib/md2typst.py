@@ -1871,6 +1871,20 @@ class R:
                 h = _mm(p[1], d2)
             return w, h
 
+        def _size_kv_warn(kind, size, extra):
+            """size 段里写了 k=v（把参数写完忘了留空）→ points out，别静默按默认尺寸画。
+            实测：`tex|22C55E|0,0|148,80 style=dot` 的 size 段是 `148,80 style=dot`，
+            旧代码 _sz 只取到 148x80、后面的 style=dot 被当垃圾丢掉 —— 画出来的全是默认点阵。
+            """
+            sv = str(size or "")
+            if "=" in sv:
+                _tf = [x.split("=", 1)[0].strip() for x in sv.split() if "=" in x]
+                WARNINGS.append(
+                    "collage %s 的第4段（尺寸）里混进了参数：%s。"
+                    "参数必须单独放一段（尺寸后加空格，如 `|148,80 style=dot`）。"
+                    "本次已尝试解析，但写法建议改掉" % (kind, ",".join(_tf)[:40]))
+
+
         def _col(c, d=None):
             s = str(c or "").strip().lstrip("#")
             if len(s) == 6 and all(x in "0123456789abcdefABCDEF" for x in s):
@@ -2198,6 +2212,17 @@ class R:
             size = r[3] if len(r) > 3 else ""
             extra = r[4:]
 
+            # size 段里混了 k=v（写完尺寸忘了空格就写参数）：拎出来当 extra
+            if "=" in str(size or ""):
+                _size_kv_warn(kind, size, extra)
+                _sp2 = str(size).split()
+                _keep = []
+                for _tk in _sp2:
+                    if "=" in _tk:
+                        extra = [ _tk ] + list(extra)
+                    else:
+                        _keep.append(_tk)
+                size = " ".join(_keep)
             if kind in ("bgimg", "photo-bg"):
                 src = _img_src(content.strip(), cw or 297.0)
                 _has_bgimg = True
@@ -2347,9 +2372,25 @@ class R:
                 #   PDF 字体名不变），只能用 #skew 做倾斜变换。
                 #   skew=14 即 -14deg（正值=立向右倾），与 italic 可叠加。
                 _sk = _f(_kv(extra, "skew"), 0.0)
+                # 描边字（空心字）：stroke=1.5pt 或 stroke=1.5pt:FFFFFF
+                _sraw = _kv(extra, "stroke")
+                if _sraw:
+                    _sws = str(_sraw).strip()
+                    _sp = _sws.split(":") if ":" in _sws else [_sws, None]
+                    _swid = _f(_sp[0], 1.0)
+                    if _sp[1]:
+                        _scol = _col(_sp[1], "FFFFFF")
+                    else:
+                        _scol = colv
+                    if _swid and _swid > 0:
+                        opts.append("stroke: %.2fpt + %s" % (_swid, _scol))
+                # 旋转字：rot=12（正值逆时针）
+                _rot = _f(_kv(extra, "rot"), 0.0)
                 _inner = "#text(%s)[#align(%s)[%s]]" % (                    ", ".join(opts), align, esc(content.replace("<br>", chr(92))))
                 if _sk:
                     _inner = "#skew(ax: -%.1fdeg)[%s]" % (abs(_sk), _inner)
+                if _rot:
+                    _inner = "#rotate(%.2fdeg, origin: center, reflow: true)[%s]" % (_rot, _inner)
                 layers.append("%s[#block(%s)[#set par(leading: %.2fem, justify: false)%s%s]]"
                               % (base, wp, lh, NL, _inner))
 
@@ -2398,6 +2439,44 @@ class R:
                               % (base, wmm, hp, rad, pad, fillc, alpha, lh, NL,
                                  ", ".join(opts), align, esc(content)))
 
+            elif kind in ("poly", "band", "wedge"):
+                # 色带/斜切色块：content=颜色，位置+尺寸两段合起来当点列。
+                _ptsraw = str(pos_raw or "") + " " + str(size or "")
+                _pts = []
+                import re as _re4
+                for _m in _re4.finditer(r"(-?[0-9.]+)\s*,\s*(-?[0-9.]+)", _ptsraw):
+                    _pts.append((float(_m.group(1)), float(_m.group(2))))
+                if len(_pts) < 3:
+                    WARNINGS.append("collage poly 需要至少 3 个点（x,y x,y x,y），实得 %d 个" % len(_pts))
+                    continue
+                _clr = _col(content, "1F2937")
+                _alp = _f(_kv(extra, "alpha"), 100.0)
+                _w = _f(_kv(extra, "w"), 0.0)
+                _wcol = _col(_kv(extra, "wc"), content)
+                _st = (", stroke: %.2fpt + %s" % (_w, _wcol)) if _w and _w > 0 else ""
+                _pp = ", ".join("(%.3fmm, %.3fmm)" % (x, y) for x, y in _pts)
+                layers.append("#polygon(fill: %s.transparentize(%.1f%%)%s, %s)"
+                              % (_clr, 100.0 - _alp, _st, _pp))
+                continue
+            elif kind in ("tex", "texture", "half", "halftone", "stripe"):
+                # 网点 / 斜线条纹底纹（SVG pattern）：content 或 color= 给颜色
+                _tw, _th = _sz(size, 60.0, 40.0)
+                _tclr = (_kv(extra, "color") or content or "111827").strip().lstrip("#")
+                _sty = (_kv(extra, "style") or ("stripe" if kind == "stripe" else "dot")).strip().lower()
+                _gap = _f(_kv(extra, "gap"), 3.0)
+                _rad = _f(_kv(extra, "r"), 1.0)
+                _ang = _f(_kv(extra, "angle"), 45.0)
+                try:
+                    import fxgen
+                    svg = fxgen.tex_pattern(int(_tw * 4), int(_th * 4), _tclr, _sty, _gap, _rad, _ang)
+                    _tp = self._write_tmp(svg, ".svg")
+                    if _tp:
+                        _ig = ("%s[#block(width: %.3fmm, height: %.3fmm, clip: true)"
+                               "[#image(%s, width: 100%%, height: 100%%, fit: " + chr(34) + "cover" + chr(34) + ")]]")
+                        layers.append(_ig % (base, _tw, _th, q(_tp)))
+                except Exception as e:
+                    WARNINGS.append("collage tex 失败：%s" % str(e)[:40])
+                continue
             elif kind == "dot":
                 rad = _mm(size, 2.0)
                 colv = _col(content, "8FA3BD")
