@@ -1,3 +1,32 @@
+#2.9.2 相对 2.9.1 的变更
+> 体积 3215225 字节，sha256 b300d61e719508130722e155b42a8ef40eb8d67f630c24b693af8496320976d4
+
+## 一、海报风示例（examples/poster.md）
+
+2 页 16:9 海报，可直接 copy 改坐标：
+
+- 第1页：斜切三色带 + 绿网点 + 蓝斜纹 + 白描边斜体大标题 + 旋转小字 + 右侧 #01
+- 第2页：深色顶条 + 橙十字格 + 橙斜带 + 竖条纹 + SUMMER 描边大字
+- 用法：make_pdf(input_path=examples/poster.md, theme="slide", margin="0mm", page_numbers="false")
+
+## 二、修 2 个 bug（写示例时踩出来的）
+
+- **poly 没包 place：会被挤到流式位置**。第2页橙色带写 y=90~144mm，实测渲染在 y=152mm。
+  原因：裸 `#polygon(...)` 是流式元素，会排在前面元素之后。改成 `#place(top+left, dx:0, dy:0)[#polygon(...)]`。
+- **text 图层不认 bg=**。对比度检查按画布底色（#F5F2EC 米色）算对比度，
+  把压在深色带上的白字判成「几乎看不清，已改成 #141414」，实际它底下是 #1E293B。
+  修：text 也读 bg= 指实际底色，写了 bg 就不再跑对比度检查。
+
+## 三、文档
+
+- collage_doc: poly 说明补「绝对坐标，自动 place」；text 新增 bg= 说明
+- examples/poster.md 入仓
+
+## 四、联网与权限
+
+**无变化**。
+
+---
 #2.9.1 相对 2.9.0 的变更
 > 体积 3213970 字节，sha256 e6661cfe85511b6b939808e04737c4fd66f9df3b01d2881adf10f7f7ff8acf22
 
