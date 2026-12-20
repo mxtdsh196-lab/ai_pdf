@@ -1,3 +1,47 @@
+#2.9.0 相对 2.8.3 的变更
+> 体积 3203096 字节，sha256 019d36701c9be9d6220d12eefec6a3223f76a0eb5b2b7d27393efec480bfafab
+
+## 一、5 个新组件 + 1 个新参数（外部 Typst 包，已内嵌）
+
+这一版是「去 Typst Universe 逛了一圈」的结果（1855 个包索引 + GitHub 搜 typst/mcp/pandoc）。
+挑了 6 个低依赖的包嵌进来，新增：
+
+- **`::: tasklist`**（taskize 0.2.13）多栏题目/选项：每行一项，`cols=1~6` 自动排栏，
+  `label` 支持 a) / A) / 1) / (1) / i) / *，`flow=vertical` 竖排流，`start=1` 起始号。
+  实测 4 个选项排成 2 列，x=20.7 / 207.5 左对齐、自动补标签宽度。
+- **`::: vartable`**（functable 0.2.1）变号表/单调性表：每行 `表达式|零点|符号`，
+  如 `|x-1|1|-,+|`；零点多个用逗号，`p:2` 表示极值点；`summary` 上标行、`var` 单调性行、
+  `start`/`end` 端点、`vals=-1:$2$,1:$-2$` 标极值。实测出带箭头的完整变化表。
+- **`::: graphpaper`**（quadrille 0.1.0）方格坐标纸：x="(-3,3)" y="(-2,5)" step=1 minor=5 scale=6mm，
+  可加 axes=origin|edge|none、grid=false、x-label="$t$"、y-label="$v$"、width/height。
+- **`::: epigraph`**（cartouche 0.1.0）题记/边缘引言：by=Ada、style=plain|classic|bar|ruled|marked，
+  pos=top-end 等固定到页边（float=true 占位）。
+- **`::: circuit`**（ohmage 26.12.6）电路图：代码块里写 #ohmage.circuit({...})，
+  200+ 元件，IEC 与 IEEE/ANSI 风格（variant: "ieee"）。★ohmage 是 zap 的 fork（zap 官方已停维护）。
+- **`make_pdf(flush_bottom=true)`**（procrustes 0.1.0）页底齐平（LaTeX flushbottom）：
+  把每页底部剩余空隙摊进段间距/标题间距，页面更满。默认关（不动原间距）。
+
+## 二、打包与运行时
+
+- 内嵌 typst 库 274 → **337 文件**，包体积 3032824 → **3203096** 字节
+- cetz 仍是 0.5.2（ohmage/fletcher 上游写 0.5.3，已改 deps.typ 指向 0.5.2，不引第二份 cetz）
+- conic-toan 仍是 0.4.2（0.4.3 有更新但没动，免得换包引入新风险）
+
+## 三、顺手修的 bug
+
+- `_lines()` 原来只认 BulletList/OrderedList，LineBlock（行首 `|` 写法）会被当普通段落。
+  新组件全用「| 每行一项」风格，所以给 `_lines` 补了 LineBlock 分支。
+- `_kv_content()` 原来用 esc() 处理 $...$，把 LaTeX 反斜杠变双反斜杠，$-\infty$ 报未知变量。
+  改成走 `_math()`（mitex），数学 kv 值也能写 LaTeX。
+- graphpaper scale=6mm 被 `_len_ok(lo=0,hi=0)` 钳成 0（调用方传 0/0 误用为“不限”）。
+- `::: draw` 的抽屉正则新增 circuit / ohmage 两个名字，否则代码块里的 #import 会被标题正则插空格。
+- `_EMPTY_OK` 放行 circuit / ohmage / graphpaper / gridpaper，不再误报“没有任何数据行”。
+
+## 四、联网与权限
+
+**无变化**。新包都是内嵌的 Typst 库，不联网。
+
+---
 #2.8.3 相对 2.8.2 的变更
 > 体积 3032824 字节，sha256 c58918b10557507ca12a8aa5e027f57d575296daac7bc915c73ad1034aa60453
 
