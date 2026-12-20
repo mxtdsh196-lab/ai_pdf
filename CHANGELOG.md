@@ -1,3 +1,37 @@
+#2.8.2 相对 2.8.1 的变更
+> 体积 3030956 字节，sha256 ed12516e0e62e80f2d453d3a217dbee1232a1b03dbf6ddb178c3a22f2914e160
+
+##一、预选方案（pdf_presets + preset=）
+
+把一组 make_pdf 参数存成命名方案，对话里说「用方案一」就能套用：
+
+- 新工具 `pdf_presets`：action=list / get / save / delete
+- 方案 = name + aliases（别名，如「方案1,导数讲义」）+ params（任意 make_pdf 参数）+ note
+- `make_pdf(..., preset="方案一")`：按名字或别名取方案；**显式传的参数优先，preset 只补空缺**
+- 数据存 /sdcard/Download/Operit/projects/ai-pdf/presets.json
+- 找不到 preset 会给 warnings 提示，不静默失败
+
+##二、新包：ai_pdf_panel（工具箱面板 ToolPkg）
+
+工具箱里多一个「PDF 排版面板」：列出全部方案、点「设为当前」、新建/删除方案。
+面板通过 ctx.callTool("ai_pdf:pdf_presets") 读写；「当前方案」写 current_preset.txt。
+做法：独立 ToolPkg（compose_dsl），screen 必须传字符串路径（传 require(...).default
+会报 registerToolPkgToolboxUiModule requires a serializable screen reference）。
+
+##三、pdf_lint 加 fill_stats（页面填充度，纯信息）
+
+新增 `fill_stats`：每页 `{page, fill_pct}`，把页面切 12x16 格统计有内容的格占比
+（文字/图形/图片 bbox）。低于 25 或高于 88 的页会带 `flag: low|high`。
+
+- **只是数字，不进 errors/warns、不影响 clean 判定**（用户要求：只提醒不带倾向）
+- 实测半空页 fill_pct=15（flag low）能检出；正常页 63~79
+
+##四、联网与权限
+
+**无变化**。面板包不联网，只读写本地文件。
+
+---
+
 #2.8.1相对2.8.0的变更
 
 > 体积 3017837 字节，sha256 0e9ea6dbc26a3a3d859c68c908d22b91c762f6249c7698a40c64af5409512140
