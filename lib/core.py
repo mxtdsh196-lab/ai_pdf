@@ -498,6 +498,7 @@ def read_md(a):
 
 
 def cmd_build(a):
+    del PARAM_WARN[:]
     # 预设方案：a["preset"] 可以是名字或别名（如「方案一」）。
     # 合并规则：用户显式传的非空值优先；preset 只补空缺。
     _cur_preset = None
@@ -520,7 +521,6 @@ def cmd_build(a):
             except Exception:
                 pass
     sys.path.insert(0, HERE)
-    del PARAM_WARN[:]
     check_font(a, 'font_body')
     check_font(a, 'font_head')
     import md2typst
