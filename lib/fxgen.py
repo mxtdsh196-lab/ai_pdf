@@ -212,3 +212,57 @@ KINDS = {
 }
 
 CURVE = curve_ornament
+
+def tex_pattern(w=300, h=200, color='111827', style='dot', gap=3.0, r=1.0, angle=45.0):
+    """网点 / 斜线条纹底纹（SVG pattern）。只画装饰，不放文字。
+    style: dot（圆点网点，漫画式） | stripe（斜线条纹） | cross（十字格） | vstripe（竖条）
+    gap/r 单位为「图元单位」，实际渲染按 w/h 缩放，所以给大图不会糊。
+    """
+    c = _hex('#' + str(color).lstrip('#'), '#111827')
+    st = str(style or 'dot').strip().lower()
+    g = max(1.0, float(gap))
+    rad = max(0.2, float(r))
+    cell = g * 2.0
+    if st in ('stripe', 'slash', 'line'):
+        # 斜线：pattern 瓦片自带一条对角线，平铺后自然连成平行斜线。
+        # ★ 不能写 rotate() 包一条超长线 —— SVG pattern 瓦片会裁掉出界的部分，
+        #   结果只剩点状（实测就是一圈点）。必须是「瓦片内首尾对角」写法。
+        import math
+        a = float(angle)
+        if a < 0:
+            a = a + 180.0
+        if a > 180:
+            a = a % 180
+        if a > 90:
+            # 用镜像角度（斜率取反，瓦片高度取正值）
+            a = 180.0 - a
+        t = math.tan(math.radians(a))
+        if abs(t) < 0.05 or a < 2.0:
+            # 水平线
+            pat = ('<line x1="0" y1="%.2f" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="%.2f"/>'
+                   % (cell / 2, cell, cell / 2, c, rad))
+            pw, ph = cell, max(1.0, cell / 4.0)
+        else:
+            ph = max(1.0, min(cell * 4.0, t * cell))
+            pat = ('<line x1="0" y1="0" x2="%.2f" y2="%.2f" stroke="%s" stroke-width="%.2f"/>'
+                   % (cell, ph, c, rad))
+            pw, ph = cell, ph
+    elif st in ('vstripe', 'vbar'):
+        pat = '<rect x="0" y="0" width="%.2f" height="%.2f" fill="%s"/>' % (rad, cell, c)
+        pw, ph = cell, cell
+    elif st in ('cross', 'grid'):
+        pat = ('<line x1="0" y1="0" x2="%.2f" y2="0" stroke="%s" stroke-width="%.2f"/>' % (cell, c, rad)
+               + '<line x1="0" y1="0" x2="0" y2="%.2f" stroke="%s" stroke-width="%.2f"/>' % (cell, c, rad))
+        pw, ph = cell, cell
+    else:
+        # 圆点网点：两行错开，更像漫画
+        pat = ('<circle cx="%.2f" cy="%.2f" r="%.2f" fill="%s"/>' % (cell / 2, cell / 2, rad, c)
+               + '<circle cx="0" cy="0" r="%.2f" fill="%s"/>' % (rad, c)
+               + '<circle cx="%.2f" cy="0" r="%.2f" fill="%s"/>' % (cell, rad, c)
+               + '<circle cx="0" cy="%.2f" r="%.2f" fill="%s"/>' % (cell, rad, c)
+               + '<circle cx="%.2f" cy="%.2f" r="%.2f" fill="%s"/>' % (cell, cell, rad, c))
+        pw, ph = cell, cell
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">'
+            '<defs><pattern id="p" patternUnits="userSpaceOnUse" width="%.2f" height="%.2f">%s</pattern></defs>'
+            '<rect width="%d" height="%d" fill="url(#p)"/></svg>'
+            % (int(w), int(h), int(w), int(h), pw, ph, pat, int(w), int(h)))
