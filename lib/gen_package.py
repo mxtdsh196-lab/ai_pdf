@@ -91,6 +91,7 @@ PARAMS = [
  ('cover', '是否生成封面页：true/false(默认)', False),
  ('font_dir', '额外字体目录，多个用 : 分隔。默认已包含内置字体库，一般不用填', False),
  ('extra_typst', '追加原生 Typst代码（高级逃生口，默认不用）', False),
+ ('preset', '预选方案名或别名（如「方案一」「导数讲义」）。' '方案里存了一组 make_pdf 参数；显式传的参数优先，preset 只补空缺。' '用 pdf_presets 工具管理方案', False),
  ('img_width', '图片默认宽度（不写 {width=...} 的图都用它）。如 70% / 12cm / 80mm；默认 100%（满版心）。单独某张图可用 {width=...} 覆盖', False),
 ]
 
@@ -329,6 +330,16 @@ tools.append({
  {'name': 'cjk', 'description': {'zh': 'true 只列中文字体', 'en': 'only CJK'}, 'type': 'boolean', 'required': False},
  ]})
 tools.append({
+ 'name': 'pdf_presets',
+ 'description': {'zh': 'PDF 排版预设方案（可命名为「方案一」这种，AI 能直接按名字取）：action=list 列出全部；get 看某一个；save 存（name + aliases 别名 + params 一串 make_pdf 参数）；delete 删。使用时给 make_pdf 传 preset="方案一" 或别名（如「导数讲义」），用户显式传的参数优先，preset 只补空缺。', 'en': 'Named PDF layout presets. action=list/get/save/delete. Pass preset="name-or-alias" to make_pdf; explicit args take precedence.'},
+ 'parameters': [
+ {'name': 'action', 'description': {'zh': 'list（默认）/ get / save / delete', 'en': 'action'}, 'type': 'string', 'required': False},
+ {'name': 'name', 'description': {'zh': '方案名（如「方案一」）或它的别名', 'en': 'preset name or alias'}, 'type': 'string', 'required': False},
+ {'name': 'aliases', 'description': {'zh': '别名（逗号分隔），如「方案1,导数讲义」', 'en': 'aliases'}, 'type': 'string', 'required': False},
+ {'name': 'params', 'description': {'zh': '要强行附带的 make_pdf 参数（JSON 字符串），如 {"theme":"handout","palette":"ink"}', 'en': 'params JSON'}, 'type': 'string', 'required': False},
+ {'name': 'note', 'description': {'zh': '备注（用途说明）', 'en': 'note'}, 'type': 'string', 'required': False},
+ ]})
+tools.append({
  'name': 'split_by_outline',
  'description': {'zh': '按 PDF 自带书签（标题大纲）拆成多个 PDF，每个一级标题一册。源文档必须有分页，否则会提示无法拆。',
   'en': 'Split PDF by its own outline/bookmarks (one file per heading).'},
@@ -410,7 +421,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.8.1',
+ 'version': '2.8.2',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -794,6 +805,14 @@ async function list_fonts(p) {
  if (p.cjk !== undefined) a.cjk = p.cjk ? "1" : "";
  return await call("listfonts", a, 120000);
 }
+async function pdf_presets(p) {
+ const a = { action: p.action || "list" };
+ if (p.name) a.name = p.name;
+ if (p.aliases) a.aliases = p.aliases;
+ if (p.params !== undefined) a.params = typeof p.params === "string" ? p.params : JSON.stringify(p.params);
+ if (p.note) a.note = p.note;
+ return await call("presets", a, 60000);
+}
 async function split_by_outline(p) {
  if (!p.pdf_path) throw new Error('pdf_path is required');
  return await call('splitoutline', { pdf: p.pdf_path, output_dir: p.output_dir, level: p.level || 1 }, 300000);
@@ -893,6 +912,7 @@ exports.check_font_coverage = wrap(check_font_coverage);
 exports.match_font = wrap(match_font);
 exports.check_font_exists = wrap(check_font_exists);
 exports.list_fonts = wrap(list_fonts);
+exports.pdf_presets = wrap(pdf_presets);
 exports.split_by_outline = wrap(split_by_outline);
 exports.stamp_pdf = wrap(stamp_pdf);
 exports.encrypt_pdf = wrap(encrypt_pdf);
