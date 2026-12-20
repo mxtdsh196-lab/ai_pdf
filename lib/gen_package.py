@@ -331,12 +331,13 @@ tools.append({
  ]})
 tools.append({
  'name': 'pdf_presets',
- 'description': {'zh': 'PDF 排版预设方案（可命名为「方案一」这种，AI 能直接按名字取）：action=list 列出全部；get 看某一个；save 存（name + aliases 别名 + params 一串 make_pdf 参数）；delete 删。使用时给 make_pdf 传 preset="方案一" 或别名（如「导数讲义」），用户显式传的参数优先，preset 只补空缺。', 'en': 'Named PDF layout presets. action=list/get/save/delete. Pass preset="name-or-alias" to make_pdf; explicit args take precedence.'},
+ 'description': {'zh': 'PDF 排版预设方案（可命名「方案一」这种，AI 能按名字取）：action=list 列/ get 看 / save 存 / delete 删。一个方案 = 排版提示词 prompt（给 AI 的规则，如「减少留白、能并排就并排、横排版」）+ params（make_pdf 参数：theme/palette/margin/...）+ aliases 别名。使用时给 make_pdf 传 preset="方案一"；返回里带 preset_prompt 让 AI 照着排。', 'en': 'Named PDF layout presets with a prompt (layout rules for the AI) plus make_pdf params. ''action=list/get/save/delete. Pass preset="name-or-alias" to make_pdf; result includes preset_prompt.'},
  'parameters': [
  {'name': 'action', 'description': {'zh': 'list（默认）/ get / save / delete', 'en': 'action'}, 'type': 'string', 'required': False},
  {'name': 'name', 'description': {'zh': '方案名（如「方案一」）或它的别名', 'en': 'preset name or alias'}, 'type': 'string', 'required': False},
  {'name': 'aliases', 'description': {'zh': '别名（逗号分隔），如「方案1,导数讲义」', 'en': 'aliases'}, 'type': 'string', 'required': False},
  {'name': 'params', 'description': {'zh': '要强行附带的 make_pdf 参数（JSON 字符串），如 {"theme":"handout","palette":"ink"}', 'en': 'params JSON'}, 'type': 'string', 'required': False},
+ {'name': 'prompt', 'description': {'zh': '排版提示词（给 AI 的规则，如「减少留白、能并排就并排」）；make_pdf 会把它随 preset_prompt 返回', 'en': 'layout prompt for the AI'}, 'type': 'string', 'required': False},
  {'name': 'note', 'description': {'zh': '备注（用途说明）', 'en': 'note'}, 'type': 'string', 'required': False},
  ]})
 tools.append({
@@ -421,7 +422,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.8.2',
+ 'version': '2.8.3',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -807,6 +808,7 @@ async function list_fonts(p) {
 }
 async function pdf_presets(p) {
  const a = { action: p.action || "list" };
+ if (p.prompt !== undefined) a.prompt = p.prompt;
  if (p.name) a.name = p.name;
  if (p.aliases) a.aliases = p.aliases;
  if (p.params !== undefined) a.params = typeof p.params === "string" ? p.params : JSON.stringify(p.params);
