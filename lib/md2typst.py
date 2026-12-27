@@ -2948,6 +2948,30 @@ class R:
         elif name == "kpi":
 
             self.o.append(self._pairs(inner, "kpirow") + "\n\n")
+        elif name == "statrow":
+            # 无容器指标行（学 Kami .metric）：每行 数字|标签，无卡片无边框
+            self.o.append(self._pairs(inner, "statrow") + "\n\n")
+        elif name == "plainlist":
+            # 无符号列表（学 Kami .plain-list）：每行一条，靠间距成节奏
+            items = []
+            for kind, payload, _lv in self._lines(inner):
+                if kind != "line":
+                    continue
+                items.append("[%s]" % self.ins(payload))
+            if items:
+                self.o.append("#plainlist((\n  %s,\n))\n\n" % ",\n  ".join(items))
+        elif name == "quietquote":
+            # 无侧边线引用（学 Kami blockquote.quote）：olive 色、不加竖线
+            by = kvs.get("by") or kvs.get("data-by") or ""
+            sub = R()
+            sub.render(inner)
+            self.o.append("#quietquote(by: %s)[\n%s\n]\n\n"
+                          % (q(by) if by else "none", sub.out().strip()))
+        elif name == "quietcard":
+            # 安静卡片（学 Kami .chart-card）：浅底 + 小圆角，无边框无阴影
+            sub = R()
+            sub.render(inner)
+            self.o.append("#quietcard[\n%s\n]\n\n" % sub.out().strip())
         elif name == "badges":
             self.o.append(self._badges(inner) + "\n\n")
         elif name == "callout":
@@ -3940,7 +3964,7 @@ class R:
                     _opts.append("size: %s" % _sz)
                 if _fill:
                     _f = str(_fill).strip()
-                    _SEM = ("primary", "success", "warn", "danger", "neutral", "soft")
+                    _SEM = ("primary", "info", "success", "warn", "danger", "neutral", "soft")
                     if _f.lower() in _SEM:
                         _opts.append("fill: tone-color(%s)" % q(_f.lower()))
                     else:
@@ -3957,7 +3981,7 @@ class R:
                     return "#text(font: %s)[%s]" % (q(_fam), body)
             if "badge" in cls:
                 kind = "soft"
-                for k in ("primary", "success", "warn", "danger", "neutral", "soft"):
+                for k in ("primary", "info", "success", "warn", "danger", "neutral", "soft"):
                     if k in cls:
                         kind = k
                 return "#badge([%s], kind: %s)" % (body, q(kind))
