@@ -25,6 +25,7 @@ mdm2 = open(os.path.join(LIB, 'mermaid2.py'), 'rb').read()
 fxg = open(os.path.join(LIB, 'fxgen.py'), 'rb').read()
 qrg = open(os.path.join(LIB, 'qrgen.py'), 'rb').read()
 xry = open(os.path.join(LIB, 'pdfxray.py'), 'rb').read()
+qa = open(os.path.join(LIB, 'pdfqa.py'), 'rb').read()
 # v2.3 新增：颜色/色阶/取图三个模块（collage 的自动对比色与 src: 取图依赖它们）
 ckit = open(os.path.join(LIB, 'colorkit.py'), 'rb').read()
 okl = open(os.path.join(LIB, 'oklch.py'), 'rb').read()
@@ -45,7 +46,7 @@ if gnp == gnp_raw:
 # GNPVER 必须同时覆盖 gen_package.py 和 pdfxray.py：
 # 之前只算 gnp 自身，结果「只改 pdfxray.py 时 .gnpver 不变 -> needGnp=false
 # -> XRY 永远不重写」，改了半天 lint 跑的还是旧逻辑（踩过两次）。
-gnpver = hashlib.sha256(gnp + xry).hexdigest()[:16]
+gnpver = hashlib.sha256(gnp + xry + qa).hexdigest()[:16]
 ver = hashlib.sha256(core + md2t + theme + texm + mdm + mdm2 + fxg + qrg + xry).hexdigest()[:16]
 print('version', ver, 'gnpver', gnpver, 'sizes', len(core), len(md2t), len(theme))
 
@@ -71,8 +72,9 @@ PARAMS = [
  ('content', 'Markdown正文（默认）。支持标题/表格/列表/引用/代码块/任务清单，以及下方 %d 类组件 div（%d 个名字/别名，完整清单见 COMPONENTS）。' % (COMP_COUNT, COMP_ALIAS), False),
  ('input_path', '也可传已有 .md文件路径，代替 content', False),
  ('input_format', 'markdown（默认）或 html（按原始 HTML处理）', False),
- ('theme', '版式：report(报告讲义/宋体/默认)、handout(黑体紧凑)、resume(简历)、editorial(杂志/楷体)、minimal(极简)、certificate(证书)、slide(PPT幻灯片/16:9横版/每个#一级标题=一页)', False),
- ('palette', '配色：blue(默认)、ink(墨黑)、forest(森绿)、clay(陶土)、plum(梅紫)、gold(金曜)', False),
+ ('theme', '版式：report(默认：暖米纸+墨蓝+同套衬线，Kami 式排版；不传 theme 即走它)、legacy(上一版默认：白底蓝头+宋体正文黑体标题+底条色条)、handout(黑体紧凑)、resume(简历)、editorial(杂志/楷体)、minimal(极简)、certificate(证书)、slide(PPT幻灯片/16:9横版/每个#一级标题=一页)', False),
+ ('style', '结构样式（不是颜色）：kami(纯字号标题+横线表+无框代码)、classic(底条标题+全框斑马表)、magazine(下划线H2+横线表)、swiss(纯字号+无容器KPI)、dense(色条标题+密排)、banner(整幅色带标题)。不传时按 theme 自动选', False),
+ ('palette', '配色：blue(默认：墨蓝#1B365D+暖米纸#F5F4ED)、legacy_blue(上一版白底蓝#2F5BEA，配 theme=legacy)、ink(墨黑)、forest(森绿)、clay(陶土)、plum(梅紫)、gold(金曜)。不传时按 theme 自动选（handout→forest、editorial→plum、certificate→gold、resume/minimal→ink、report/slide→blue）；显式传则覆盖', False),
  ('page_size', '纸张：a4(默认)、a5、a3、b5、iso-b5、letter、legal。'
   ' b5 = 182x257mm（JIS，印刷常用）；要 ISO 176x250 就写 iso-b5', False),
  ('margin', '页边距，如22mm /22mm20mm(上下左右) /20mm18mm22mm18mm。不填用主题默认', False),
@@ -91,7 +93,7 @@ PARAMS = [
  ('cover', '是否生成封面页：true/false(默认)', False),
  ('font_dir', '额外字体目录，多个用 : 分隔。默认已包含内置字体库，一般不用填', False),
  ('extra_typst', '追加原生 Typst代码（高级逃生口，默认不用）', False),
- ('preset', '预选方案名或别名（如「方案一」「导数讲义」）。' '方案里存了一组 make_pdf 参数；显式传的参数优先，preset 只补空缺。' '用 pdf_presets 工具管理方案', False),
+ ('preset', '模板名/方案名。★内置模板（开箱即用，换一整套排版）：kami(暖米纸+墨蓝+无装饰标题)、classic(讲义：底条+全框表)、magazine(杂志：楷体+下划线H2)、swiss(瑞士风：墨黑+无容器KPI)、dense(密排速查)、legacy(切回上一版默认排版：白底蓝头)。也可用 pdf_presets 存的自建方案名。显式传的参数优先，preset 只补空缺', False),
  ('img_width', '图片默认宽度（不写 {width=...} 的图都用它）。如 70% / 12cm / 80mm；默认 100%（满版心）。单独某张图可用 {width=...} 覆盖', False),
  ('flush_bottom', 'true 时每页底部齐平（LaTeX flushbottom）：把页底剩余空隙匀进段间距，页面更满。默认 false（不动原间距）', False),
 ]
@@ -99,7 +101,7 @@ PARAMS = [
 COMPONENTS = (
  '组件写法（写在 content里，fenced div，每行用 |分隔字段）：'
  '::: kpi值|说明 （KPI数据卡一行，可多条）'
- '::: badges标签|primary （徽章，变体 primary/success/warn/danger/neutral/soft）'
+ '::: badges标签|primary （徽章，变体 primary/info/success/warn/danger/neutral/soft）'
  '::: callout warn标题正文 （六色提示框，变体 note/info/success/warn/danger/quote）'
  '::: cards2 ###卡片标题正文 （卡片网格，数字为列数）'
  '::: compare ###左侧标题内容 ###右侧标题内容 （对比双栏）'
@@ -115,7 +117,7 @@ COMPONENTS = (
  '【统一样式参数】以下三个参数可加在 cards/compare/price/team/capsule 等组件后：'
  '  style=flat|shadow|glass|gradient|outline （阴影/玻璃/渐变/描边）'
  '  radius=0|4|8|pill （圆角）'
- '  tone=primary|success|warn|danger|neutral|soft （配色）'
+ '  tone=primary|info|success|warn|danger|neutral|soft （配色）'
  '  例：::: cards2 style=shadow radius=8 tone=success'
  '【胶囊标题】::: capsule 标题文字 （可加 tone=danger solid=false）'
  '【商业组件】'
@@ -150,6 +152,11 @@ COMPONENTS = (
  '  别名：nobreak / no-break / keep-together / keeptable（只给表格用也行）。'
  '  ★块超过一页时会被压成文字重叠（比跨页难读）。工具会按估算高度报警，看到警告就去掉 keep 或拆两块。'
   '  ★别包超过一页的长表（约 24 行以上）：单页放不下时，放不下的行会被压成文字重叠，比跨页难读得多。工具会报警。'
+ '【无容器组件·学 Kami】没有边框/底色/圆角，只靠字号+留白分组：'
+ '  ::: statrow —— 每行 大数字|小标签，横向排开、无卡片；下方压一条 0.5pt 细线。适合开头一排关键数字。'
+ '  ::: plainlist —— 每行一条，无项目符号，靠行间距成节奏。适合「要点清单」。'
+ '  ::: quietquote by=署名 —— olive 色引用，无侧边竖线，署名另起一行。'
+ '  ::: quietcard —— 浅底+小圆角，无边框无阴影（Kami 的「安静卡片」）。'
  '【v2.9 新组件】'
  '::: tasklist cols=2 label=A) （多栏题目/选项：每行一项；cols=1~6；label 可写 a) / A) / 1) / (1) / i) / *；flow=vertical 竖排；start=1 起始号）'
  '::: vartable summary=f(x) var=f(x) start=-oo end=+oo （变号表/单调性表：每行 表达式|零点|符号，如 |$x-1$|1|-,+|；零点多个用逗号；p:2 表示极值点；vals=-1:$2$,1:$-2$ 标极值）'
@@ -164,15 +171,19 @@ COMPONENTS = (
  '  写法 A（默认）：::: side2 里用两个 ### 小标题分列，每个标题下面的内容成一列。少于两个会退化成普通段落并报警。'
  '  写法 B：::: side2 sep=--- ——用单独一行的 --- 当分列符。两边不需要小标题时用这个（左知识点/右例题），不会把正文里的小标题吞成栏头。'
  '  ★排版节奏：讲义/教材正文優先纯文字 + 编号 + 行间公式；callout 色块连续别超过 2 个，否则整页变彩色斑马线、留白很多但没信息量。'
+ '【配色选择】不要手动一律选蓝。不传 palette 时按 theme 自动配：handout→forest、editorial→plum、certificate→gold、resume/minimal→ink、report/slide→blue；要改就显式传 palette。按内容情绪选：教育/讲义 forest，文创/食谱/活动 clay，艺术/设计 plum，证书/庆典 gold，正式公文 ink。'
+ '① 一份文档只用一个强调色，不要超过 3 个色系；② 禁用白底紫渐变、深蓝+金配色、全黑底、彩色斑马线；③ 强调色只用于标题/数字/标签，不要用于正文段落；④ 对比度必须过 WCAG AA（字色不要太浅）。'
+ '【生成前先规划页面】不要拿到内容就直接一竖到底地堆。先按信息量分节、估每页容纳量，再逐页组织：一个 # 一级标题带一组完整内容（知识点+例题/图表并排）占一页或两页，避免「大标题→一长串→再大标题」的流水式堆砌；页内留白尽量均衡，不要一页塞满下一页只剩标题。'
+ '  ★页纲三步：①规划：按页列出每页标题与要点，并判断哪些该并排/哪些该拆页；②构建：按页纲写 Markdown，整块不拆页用 ::: keep，并排用 side2/side3；③自审：生成后调 render_pdf_preview 看图 + pdf_lint 看 quality/低分明细，重点查截断、页脚重叠、大片留白，修完再交付。'
  '''
 ''' + collage_doc.COLLAGE_DOC + '''
 ''' + subject_doc.SUBJECT_DOC + '''
 '''
  '**每个 ::: 必须配对闭合**：开头 ::: progress 换行写数据，结尾单独一行 :::。漏了闭合后面全乱。'
- '行内：[重点]{.badge .primary}徽章；==高亮==荧光标记。'
+ '行内：[重点]{.badge .primary}徽章（可 .info/.success/.warn/.danger/.neutral/.soft）；==高亮==荧光标记。'
  '按字体：[文字]{.font-Cinzel} 改单段字体（名字里的空格写下划线）；::: font-Cinzel 到 ::: 之间整块换字体。'
   '数学公式：直接写 LaTeX，工具会自动转 Typst。行内 $E=mc^2$，行间 $$\\frac{a}{b}$$；' '完整 LaTeX由 mitex解析（分式/根号/上下标/希腊字母/求和积分/矩阵/分段函数 cases/数集 mathbb R、mathbb N/极限），行内自动 textstyle不撑行高，不用自己写 Typst数学语法。'
-  '【theme=slide 幻灯片专属】每个 # 一级标题 = 一页，自动加蓝底白字页眉条并分页，不用写 ::: pagebreak。'
+  '【theme=slide 幻灯片专属】每个 # 一级标题 = 一页，自动加配色强调色页眉条（跟 palette 走，不写死蓝）并分页，不用写 ::: pagebreak。'
   '可用版式（数据行同样用 | 分隔）：'
   '::: slide-cover 标题|副标题|胶囊标签|底部信息 （封面页，放第一个）'
   '::: slide-section 编号|标题|备注 （章节分隔页，满屏渐变）'
@@ -189,10 +200,10 @@ tools.append({
  'name': 'make_pdf',
  'description': {
  'zh': ('【做PDF就用这个】Markdown一步生成中文精排 PDF。引擎 Typst，速度约0.6-1秒。'
- '可选封面、6主题、6配色，字号/行距/边距/字体全部可调。'
+ '可选封面、7主题、6配色，字号/行距/边距/字体全部可调。'
  + COMPONENTS +
  '生成后务必再调 render_pdf_preview看一眼确认不丑（这一步不能省）。'),
- 'en': 'Primary PDF builder (Typst engine, ~1s). Markdown to typeset Chinese PDF with cover,6 themes,6 palettes; sizes/margins/fonts tunable;11 component divs. Always call render_pdf_preview afterwards.'},
+ 'en': 'Primary PDF builder (Typst engine, ~1s). Markdown to typeset Chinese PDF with cover,7 themes,6 palettes; sizes/margins/fonts tunable; 40 component families + collage. Pick palette by content mood, do not default to blue. Always call render_pdf_preview afterwards.'},
  'parameters': [{'name': n, 'description': {'zh': d, 'en': d}, 'type': 'string', 'required': r}
  for n, d, r in PARAMS]})
 
@@ -208,7 +219,7 @@ tools.append({
 
 tools.append({
  'name': 'list_pdf_themes',
- 'description': {'zh': '列出可用主题、配色与组件写法说明。不确定选哪个主题时先调它。',
+ 'description': {'zh': '列出可用主题、配色与组件写法说明。不确定选哪个主题时先调它；配色不默认 blue，按内容情绪选。',
  'en': 'List themes, palettes and component syntax.'},
  'parameters': []})
 
@@ -288,8 +299,8 @@ tools.append({
 
 tools.append({
  'name': 'pdf_lint',
- 'description': {'zh': '程序化版式体检：查空白页、文字溢出页边界、贴边、图片分辨率过低、页面尺寸不一致、字体未嵌入。比人眼看图更靠谱，交付前跑一次。注意：只查几何与字体，不查内容完整性——组件被压穿、元素重叠、文字被裁、豆腐块都可能 0 errors，仍需看图确认。【查不出对比度】白字压浅色云海只有 1.9:1，本工具报 0 errors 但人眼看不清。要验可读性：渲染 PNG 后取字内像素 RGB 众数算 WCAG 对比度（≥4.5）。根治是「浅色半透明条+深色字」，不要白字硬压图。详见 pdfxray.py 顶部注释。',
-  'en': 'Programmatic layout lint: blank pages, text overflow, near-edge, low-DPI images, page size mismatch, non-embedded fonts. Geometry/font checks only, NOT content integrity — overlaps, clipping, tofu boxes can still pass with 0 errors; inspect the rendered page.'},
+ 'description': {'zh': '程序化版式体检 + 排版质量评分。返回：① 几何/字体检查（空白页、文字溢出页边、贴边、图片 DPI、页面尺寸、字体未嵌入）② **文字排版质量检查**（孤行寡头 ORPHAN_HEADING、对比度 LOW_CONTRAST、脚注过小 FOOTNOTE_TOO_SMALL、表跨页 TABLE_SPLIT_ACROSS_PAGES、标点避头尾 KINSOKU_HEAD/TAIL）③ **quality：0-100 分 + 等级 A~F + 扣分明细**（含 SPARSE_PAGE 页面稀疏折算，仅多页生效；与 blank_page 互斥）。同一 code 最多报 6 条、最多扣 3 次，不会刷屏。对比度按 WCAG（正文≥4.5、≥18pt 大字≥3），半透明/渐变底不判。仍不查内容完整性（组件压穿、文字被裁、豆腐块）—— 需看图确认。',
+  'en': 'Programmatic layout lint + typography quality score. Returns: (1) geometry/font checks (blank page, overflow, near-edge, low-DPI image, page size mismatch, non-embedded font) (2) typography checks (orphan heading, WCAG contrast, footnote too small, table split across pages, kinsoku) (3) quality: 0-100 score + grade A-F + deduction breakdown. Same code capped at 6 reports / 3 deductions. Still does NOT verify content integrity — inspect the render.'},
  'parameters': [
   {'name': 'pdf_path', 'description': {'zh': 'PDF 路径', 'en': 'PDF 路径'}, 'type': 'string', 'required': True},
   {'name': 'tol_mm', 'description': {'zh': '溢出容差毫米，默认2', 'en': '溢出容差毫米，默认2'}, 'type': 'string', 'required': False},
@@ -461,6 +472,7 @@ const FXG = RUNTIME + '/fxgen.py';
 const QRG = RUNTIME + '/qrgen.py';
 const GNP = RUNTIME + '/gen_package.py';
 const XRY = RUNTIME + '/pdfxray.py';
+const QA = RUNTIME + '/pdfqa.py';
 const CKIT = RUNTIME + '/colorkit.py';
 const OKL = RUNTIME + '/oklch.py';
 const ISRC = RUNTIME + '/imgsrc.py';
@@ -477,6 +489,7 @@ const FXG_B64 = '__FXG__';
 const QRG_B64 = '__QRG__';
 const GNP_B64 = '__GNP__';
 const XRY_B64 = '__XRY__';
+const QA_B64 = '__QA__';
 const CKIT_B64 = '__CKIT__';
 const OKL_B64 = '__OKL__';
 const ISRC_B64 = '__ISRC__';
@@ -575,6 +588,7 @@ async function ensure() {
  if (needGnp) {
  await Tools.Files.writeBinary(GNP, GNP_B64);
  await Tools.Files.writeBinary(XRY, XRY_B64);
+ await Tools.Files.writeBinary(QA, QA_B64);
  await Tools.Files.write(GNPVERFILE, GNPVER);
  }
  await ensureTypst();
@@ -645,25 +659,50 @@ async function list_pdf_themes() {
  success: true,
  engine: 'typst',
  themes: [
- { name: 'report', use: '报告/白皮书/讲义。宋体正文+黑体标题，最通用（默认）' },
+ { name: 'report', use: '报告/白皮书/讲义。默认：暖米纸+墨蓝+宋体标题正文同一套，纯字号层级（最通用）' },
  { name: 'handout', use: '课堂讲义/速查表。黑体、紧凑、页边距小' },
  { name: 'resume', use: '简历/CV。四边等距、留白干净' },
  { name: 'editorial', use: '杂志稿/内刊/长文。楷体标题+大页边距' },
  { name: 'minimal', use: '公文/技术文档。去渐变，只用细线' },
  { name: 'certificate', use: '证书/奖状。大字号、宽边距，建议配 gold + cover=false' },
- { name: 'slide', use: 'PPT 幻灯片，16:9。每个 # 一级标题自动一页；含 8 种版式 slide-cover/section/quote/cols/stats/compare/flow/split' }
+ { name: 'slide', use: 'PPT 幻灯片，16:9。每个 # 一级标题自动一页；含 8 种版式 slide-cover/section/quote/cols/stats/compare/flow/split' },
+ { name: 'academic', use: '学术论文：宋体+黑体标题，大边距小正文，标题层级落差小' },
+ { name: 'brief', use: '简报/白皮书：黑体，标题大（24pt）、正文紧，H1 带浅底条' },
+ { name: 'book', use: '书稿：宋体大边距，小字号大行距（0.86em），读书感' },
+ { name: 'legacy', use: '上一版默认排版：白底 + #2F5BEA 蓝头 + 宋体正文黑体标题 + H1 底条色条（不传 theme 则走 Kami 排版）' }
  ],
  palettes: [
- { name: 'blue', use: '通用专业蓝（默认）' },
+ { name: 'blue', use: '中性商业蓝：最后选，不要因为它在第一个就默认用' },
  { name: 'ink', use: '墨黑，正式低调' },
  { name: 'forest', use: '森绿，教育健康' },
  { name: 'clay', use: '陶土橙，温暖文创' },
  { name: 'plum', use: '梅紫，艺术设计' },
- { name: 'gold', use: '金曜，证书庆典' }
+ { name: 'gold', use: '金曜，证书庆典' },
+ { name: 'legacy_blue', use: '上一版白底蓝 #2F5BEA（配 theme=legacy）' }
  ],
+ styles: {
+ kami: '纯字号标题 + 横线表 + 无框代码块（Kami 风）',
+ classic: '底条/色条标题 + 全框斑马表 + 有框代码块',
+ magazine: '下划线 H2 + 横线表',
+ swiss: '纯字号 + 无容器 KPI（statrow）',
+ dense: '色条标题 + 密排',
+ banner: '整幅色带标题（slide 用）'
+ },
+ templates: {
+ kami: '暖米纸+墨蓝+同套衬线+无装饰标题',
+ classic: '讲义：底条标题+全框表',
+ magazine: '杂志：楷体+下划线 H2',
+ swiss: '瑞士风：墨黑+无容器 KPI',
+ dense: '密排速查',
+   legacy: '切回上一版默认排版（白底蓝头，不传 theme 则走 Kami 排版)'
+ },
  components: {
  kpi: '::: kpi ┊值|说明 （可多条）',
- badges: '::: badges ┊标签|primary （primary/success/warn/danger/neutral/soft）',
+ statrow: '::: statrow ┊大数字|小标签 （无容器，横排，下方压 0.5pt 细线）',
+ plainlist: '::: plainlist ┊每行一条 （无项目符号，靠行距成节奏）',
+ quietquote: '::: quietquote by=Ada ┊正文 （olive 色引用，无侧边线）',
+ quietcard: '::: quietcard ┊正文 （浅底+小圆角，无边框无阴影）',
+ badges: '::: badges ┊标签|primary （primary/info/success/warn/danger/neutral/soft）',
  callout: '::: callout warn标题 ┊正文 （note/info/success/warn/danger/quote）',
  cards: '::: cards2 ┊ ###标题 ┊正文 （数字为列数）',
  compare: '::: compare ┊ ###左标题 ┊内容 ┊ ###右标题 ┊内容',
@@ -1020,6 +1059,7 @@ js = (JS.replace('__META__', json.dumps(meta, ensure_ascii=False, indent=2))
  .replace('__GNP__', base64.b64encode(gnp).decode('ascii'))
  .replace('__GNPVER__', gnpver)
  .replace('__XRY__', base64.b64encode(xry).decode('ascii'))
+ .replace('__QA__', base64.b64encode(qa).decode('ascii'))
  .replace('__CKIT__', base64.b64encode(ckit).decode('ascii'))
  .replace('__OKL__', base64.b64encode(okl).decode('ascii'))
  .replace('__ISRC__', base64.b64encode(isrc).decode('ascii'))
@@ -1033,7 +1073,7 @@ print('meta tools', len(meta['tools']))
 import hashlib as _hl
 for _n in ('core.py', 'md2typst.py', 'theme2.typ', 'gen_package.py',
            'mermaid.py', 'mermaid2.py', 'texmath.py', 'fxgen.py', 'qrgen.py', 'pdfxray.py',
-           'colorkit.py', 'oklch.py', 'imgsrc.py'):
+           'colorkit.py', 'oklch.py', 'imgsrc.py', 'pdfqa.py'):
     _p = os.path.join(LIB, _n)
     if os.path.exists(_p):
         print('src', _n, _hl.md5(open(_p, 'rb').read()).hexdigest()[:8])
