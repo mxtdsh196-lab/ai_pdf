@@ -169,12 +169,19 @@
       ]
     ]
   } else { none },
-  background: if cfg.watermark == "" { none } else {
-    place(center + horizon)[
-      #rotate(-30deg)[
-        #text(font: hf, size: 64pt, fill: rgb("#000000").transparentize(94%))[#cfg.watermark]
-      ]
+  background: {
+    // 纸底（palette 第 7 项）：Kami 的暖米色 / MiniMax 的深底都走这里。
+    // 纯白时仍画一层白块：有些阅读器会按阅读器主题给白页着色，显式铺一层最稳。
+    place(top + left)[
+      #rect(width: 100%, height: 100%, fill: if cfg.paper-bg == rgb("#FFFFFF") { white } else { cfg.paper-bg })
     ]
+    if cfg.watermark != "" {
+      place(center + horizon)[
+        #rotate(-30deg)[
+          #text(font: hf, size: 64pt, fill: rgb("#000000").transparentize(94%))[#cfg.watermark]
+        ]
+      ]
+    }
   },
 )
 
@@ -199,6 +206,12 @@
         ]
       ])
     v(26mm)
+  } else if not cfg.h1-fill and not cfg.h1-bar {
+    // Kami 式「纯字号层级」：不画底条、不画色条，只靠字号 + 上下留白。
+    // 原来是 block 里始终挂一个空 cell（inset 13pt）→ 没装饰时白留 13pt 缩进。
+    block(width: 100%, above: 18pt, below: 8pt, breakable: false)[
+      #text(font: hf, size: cfg.h1-size, weight: "bold", fill: ink)[#it.body]
+    ]
   } else {
     block(width: 100%, above: 16pt, below: 10pt, breakable: false)[
       #block(
@@ -219,13 +232,18 @@
 #show heading.where(level:2): it => block(
   width:100%, above:14pt, below:7pt, breakable: false,
 )[
-  #block(
-    width:100%, stroke: (bottom:0.6pt + lc), inset: (bottom:4pt),
-  )[
-    #text(font: hf, size: cfg.h2-size, weight: "bold", fill: ink)[#it.body]
-  ]
-  #v(0.5pt)
-  #block(width:20mm, height:1.6pt, fill: accent, radius:0.8pt)
+  #if cfg.st-h2 == "plain" {
+    // Kami 式：H2 纯字号（无下划线、无色条）
+    text(font: hf, size: cfg.h2-size, weight: "bold", fill: ink)[#it.body]
+  } else {
+    block(
+      width:100%, stroke: (bottom:0.6pt + lc), inset: (bottom:4pt),
+    )[
+      #text(font: hf, size: cfg.h2-size, weight: "bold", fill: ink)[#it.body]
+    ]
+    v(0.5pt)
+    block(width:20mm, height:1.6pt, fill: accent, radius:0.8pt)
+  }
 ]
 
 #show heading.where(level: 3): it => block(
@@ -265,20 +283,30 @@
 ]
 
 #show raw.where(block: true): it => block(
-  width: 100%, radius: 3pt, fill: rgb("#F7F8FA"),
-  stroke: 0.5pt + rgb("#E7EBF2"), inset: 10pt,
+  width: 100%, radius: if cfg.st-code == "flat" { 4pt } else { 3pt },
+  // st-code=flat：无边框 + ivory 底（Kami「4pt 圆角、mono 字体，无边框」）
+  fill: if cfg.st-code == "flat" { soft2 } else { rgb("#F7F8FA") },
+  stroke: if cfg.st-code == "flat" { none } else { 0.5pt + rgb("#E7EBF2") },
+  inset: 10pt,
   above: 8pt, below: 10pt,
 )[
   #set text(size: bs * 0.85)
   #set par(leading: 0.62em, justify: false)
-  #it
+  // Typst 默认语法高亮（#D73948/#198810）在浅灰底上仅 4.3:1，
+  // 改为纯文本渲染，颜色统一压到 #2F3742（对比度 > 10:1）。
+  #text(font: mf, size: bs * 0.85, fill: rgb("#2F3742"))[#it.text]
 ]
 
 // ---------- 表格 ----------
+#let _kami-table = cfg.st-table == "rule"
+
 #set table(
-  stroke: 0.5pt + lc,
+  // Kami 式表格：只有横线（表头上下、行间），无竖线、无斑马纹。
+  // 其余主题保持原样（全框 + 斑马纹）。
+  stroke: if _kami-table { (x, y) => (bottom: 0.4pt + lc) } else { 0.5pt + lc },
   inset: (x: 7pt, y: 5.5pt),
-  fill: (c, r) => if r == 0 { accent } else if calc.odd(r) { soft2 } else { white },
+  fill: if _kami-table { (c, r) => if r == 0 { none } else { none } }
+        else { (c, r) => if r == 0 { accent } else if calc.odd(r) { soft2 } else { white } },
 )
 
 // 注意：绝不能写 breakable: false。那会让超过一页的表格直接被裁，
@@ -289,8 +317,14 @@
 )[#it]
 
 #show table.cell.where(y: 0): it => {
-  set text(font: hf, fill: white, weight: "bold", size: bs * 0.88)
-  it
+  // set 在 if 块内只作用于该块；it 必须在同一分支内返回，否则 set 不生效。
+  if _kami-table {
+    set text(font: hf, fill: ink, weight: "bold", size: bs * 0.88)
+    it
+  } else {
+    set text(font: hf, fill: white, weight: "bold", size: bs * 0.88)
+    it
+  }
 }
 
 #show table.cell: it => {
@@ -320,12 +354,21 @@
 
 // ---------- KPI 卡 ----------
 #let kpi(value, label) = block(
-  width: 100%, radius: 4pt, fill: soft2,
-  stroke: 0.5pt + lc, inset: (x: 11pt, y: 10pt),
+  width: 100%, radius: 4pt,
+  fill: if cfg.st-kpi == "bare" { none } else { soft2 },
+  // st-kpi=bare：完全无容器（只有数字+标签）；st-kpi=card：卡片（边框情况由 h1 开关决定）
+  stroke: if cfg.st-kpi == "bare" { none } else if not cfg.h1-fill and not cfg.h1-bar { none } else { 0.5pt + lc },
+  inset: if cfg.st-kpi == "bare" { (x: 0pt, y: 6pt) } else { (x: 11pt, y: 10pt) },
 )[
-  #text(font: hf, size: bs * 1.7, weight: "bold", fill: accent, hyphenate: false, value)
-  #v(2pt)
-  #text(size: bs * 0.76, fill: rgb("#6B7684"), label)
+  #if cfg.st-kpi == "bare" {
+    text(font: hf, size: bs * 1.7, weight: "bold", fill: accent, hyphenate: false, value)
+    h(4pt)
+    text(size: bs * 0.76, fill: rgb("#5C6673"), label)
+  } else {
+    text(font: hf, size: bs * 1.7, weight: "bold", fill: accent, hyphenate: false, value)
+    v(2pt)
+    text(size: bs * 0.76, fill: rgb("#5C6673"), label)
+  }
 ]
 
 #let kpirow(items) = {
@@ -336,13 +379,69 @@
   )
 }
 
+// ---------- 无容器组件（学 Kami 的原子组件） ----------
+// Kami 的「指标」：没有卡片、没有边框、没有底色，只靠字号 + 留白分组。
+//   .metric-value  serif 24px weight 500 brand，tabular-nums，line-height 1
+//   .metric-label  12px olive
+//   .metric         display:flex; gap 28px
+// 这里对应 statrow：每个 item = (大数字, 小标签)，横向排开、无任何容器。
+
+#let metric(value, label) = {
+  block(above: 2pt, below: 2pt)[
+    #text(font: hf, size: bs * 2.1, weight: "medium", fill: accent, hyphenate: false, value)
+    #h(4pt)
+    #text(size: bs * 0.78, fill: rgb("#6b6a64"), label)
+  ]
+}
+
+#let statrow(items) = {
+  if items.len() == 0 { return }
+  block(above: 12pt, below: 14pt)[
+    #grid(
+      columns: (1fr,) * items.len(), gutter: 16pt,
+      ..items.map(it => metric(it.at(0), it.at(1))),
+    )
+    // Kami 的 metrics 下面压一条 0.5pt 中性细线（边界明确时才加线）
+    #v(8pt)
+    #line(length: 100%, stroke: 0.5pt + lc)
+  ]
+}
+
+// Kami「纯文本列表」：用间距形成节奏、不加符号（list-style: none）
+#let plainlist(items) = block(width: 100%, above: 8pt, below: 10pt)[
+  #for it in items [
+    #block(width: 100%, above: 5pt, below: 5pt)[
+      #text(size: bs * 0.95, fill: ink)[#it]
+    ]
+  ]
+]
+
+// Kami「引用」：olive 色、无侧边线、不加引号装饰
+#let quietquote(body, by: none) = block(width: 100%, above: 10pt, below: 12pt)[
+  #text(size: bs * 1.05, fill: rgb("#504e49"), body)
+  #if by != none [
+    #v(3pt)
+    #text(size: bs * 0.85, fill: rgb("#6b6a64"), by)
+  ]
+]
+
+// Kami「安静卡片」：ivory 浅色底 + 小圆角，无边框、无阴影
+#let quietcard(body) = block(
+  width: 100%, radius: 4pt, fill: soft2, inset: 8pt,
+  above: 8pt, below: 10pt,
+)[#body]
+
+// Kami「章节标题」：serif 500 + 纯字号层级（不画底条、不画色条）——已在 H1 实现，此处备用
+
+
 // ---------- 徽章 ----------
 #let badge-kinds = (
   primary: (fill: accent, text: white),
+  info: (fill: accent.darken(22%), text: white),   // 跟主题，不写死蓝
   soft: (fill: soft, text: accent),
-  success: (fill: rgb("#1F9A66"), text: white),
-  warn: (fill: rgb("#C97A18"), text: white),
-  danger: (fill: rgb("#C43D3D"), text: white),
+  success: (fill: rgb("#166E49"), text: white),
+  warn: (fill: rgb("#9E5B08"), text: white),
+  danger: (fill: rgb("#B22C2C"), text: white),
   neutral: (fill: rgb("#EDEFF3"), text: rgb("#4B5563")),
 )
 
@@ -363,13 +462,17 @@
 ]
 
 // ---------- 提示框 ----------
+// note/info 原来写死蓝色（#2F5BEA / #1468B8），换 palette 后它们还是蓝的，
+// 与 forest/plum/clay 主题打架。改为跟随当前主题的 accent / accent2，
+// 用 soft2 当底色；success/warn/danger/quote 是语义色，保持不变。
 #let callout-kinds = (
-  note: (c: rgb("#2F5BEA"), bg: rgb("#EEF3FF")),
-  info: (c: rgb("#1C7ED6"), bg: rgb("#EAF4FE")),
-  success: (c: rgb("#1F9A66"), bg: rgb("#EAF7F1")),
-  warn: (c: rgb("#C97A18"), bg: rgb("#FDF4E6")),
-  danger: (c: rgb("#C43D3D"), bg: rgb("#FDEDED")),
-  quote: (c: rgb("#A8834A"), bg: rgb("#FAF4E4")),
+  note: (c: accent, bg: soft2),
+  // info 用 accent 压深 22%：accent2 在 forest/clay/gold 下太浅（2.8:1 不过 AA）。
+  info: (c: accent.darken(22%), bg: soft2),
+  success: (c: rgb("#166E49"), bg: rgb("#EAF7F1")),
+  warn: (c: rgb("#9E5B08"), bg: rgb("#FDF4E6")),
+  danger: (c: rgb("#B22C2C"), bg: rgb("#FDEDED")),
+  quote: (c: rgb("#855F2E"), bg: rgb("#FAF4E4")),
 )
 
 #let callout(body, kind: "note", title: none) = block(
@@ -611,7 +714,7 @@
     #grid(columns: (1fr, auto), gutter: 2mm,
       block(width: 100%)[
         #text(font: hf, size: 10.5pt, weight: "bold")[#nm]
-        #if note != "" [#h(2mm) #text(size: 8.5pt, fill: luma(120))[#note]]
+        #if note != "" [#h(2mm) #text(size: 8.5pt, fill: luma(105))[#note]]
       ],
       block(inset: (top: 1.4mm), text(font: hf, size: 10.5pt, weight: "bold", fill: accent)[#pr]),
     )
@@ -825,11 +928,11 @@
   // 改造前（旧）是绿、改造后（新）是红——语义完全反了（旧的好新的坏？）。
   // 对比左右不一定是「好 vs 坏」，改成中性双色：左走 primary 系、右走 accent2 系。
   // 想表达好/坏仍可传 tone="success" 或 tone="danger"（此时左 green 右 red）。
-  let good = if tone == "success" { (rgb("#EAF7F1"), rgb("#BFE5D4"), rgb("#1F9A66")) } else {
-    (rgb("#EEF3FF"), rgb("#C9D6F5"), rgb("#2F5BEA"))
+  let good = if tone == "success" { (rgb("#EAF7F1"), rgb("#BFE5D4"), rgb("#166E49")) } else {
+    (soft2, lc, accent)
   }
-  let bad = if tone == "danger" { (rgb("#FDEDED"), rgb("#F3C9C9"), rgb("#C43D3D")) } else {
-    (rgb("#F6F0FF"), rgb("#DDD0F5"), rgb("#6B3FA0"))
+  let bad = if tone == "danger" { (rgb("#FDEDED"), rgb("#F3C9C9"), rgb("#B22C2C")) } else {
+    (rgb("#F4F3F0"), rgb("#DDDAD3"), rgb("#6B6255"))
   }
   grid(
     columns: (1fr, 1fr), gutter: 9pt,
@@ -972,9 +1075,11 @@
 // ---------- 竖排（basho） ----------
 // 用法：vertical(body, cols: 3, size: 10pt, gap: 3pt)
 #let vertical(body, cols: 1, size: 10pt, gap: 3pt) = {
-  block(width: 100%)[
-    #set text(size: size)
-    #tate(config: (layout: (columns: cols, gap: gap, column-gap: 2em)))[#body]
+  align(center)[
+    #block(width: auto)[
+      #set text(size: size)
+      #tate(config: (layout: (columns: cols, gap: gap, column-gap: 2em)))[#body]
+    ]
   ]
 }
 
@@ -1585,7 +1690,7 @@
   let th = 0.9pt
   let hid = (dash: "dashed", thickness: 0.5pt)
   let cen = (dash: "densely-dash-dotted", thickness: 0.35pt)
-  let dimc = rgb("#7A8494")
+  let dimc = rgb("#636D7A")
   block(above: 10pt, below: 8pt)[
   #cetz.canvas(length: 1cm, padding: (bottom: pad-b), {
     import cetz.draw: *
