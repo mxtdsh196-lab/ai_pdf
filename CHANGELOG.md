@@ -1,5 +1,5 @@
 # 2.9.3 相对 2.9.2 的变更
-> 体积 3274502 字节，sha256 2b662bd69701c2167ec2d96019e2398c84fb780d2546ad51b0dcd198052c7058
+> 体积 3244114 字节，sha256 2dddfdac6e8fda0fdddb0591ca13a1ed8b59dd902a44391df45603fdf0042ed0
 
 ## 一、成体系排版质量评分（pdfqa.py，新内嵌模块）
 - `pdf_lint` 新增 `qa_issues` / `qa_stats` / `quality`：0-100 分 + A~F 等级 + 扣分明细。
