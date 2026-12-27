@@ -6,23 +6,48 @@ import sys, os, json, subprocess, tempfile, shutil, re, traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 THEME = os.path.join(HERE, 'theme2.typ')
 
+# 每套 palette = (accent, accent2, soft, soft2, ink, line, paper)
+#   accent  强调色（标题装饰/数字/表头/badge primary）
+#   accent2 次强调（渐变字、compare 右栏）
+#   soft    浅底（表格斑马、h1 底条）
+#   soft2   更浅的底（卡片、提示框、代码块）
+#   ink     正文色
+#   line    分隔线
+#   paper   纸底 —— 不是页面颜色，是「页面填充色」；white 时保持现状
+#
+# 纸底来自 Kami（暖米色 f5f4ed）与 MiniMax（内容信号 → 背景+强调色）：
+#   forest 教育/讲义 → 暖白偏绿；clay 文创/食物 → 暖米；plum 艺术/设计 → 淡紫白
+#   gold 证书/庆典 → 暖金白；ink 正式公文 → 纯白；blue 中性商业 → 纯白
 PALETTES = {
-    'blue': ('#2F5BEA', '#7C6BF5', '#EEF3FF', '#F6F8FF', '#1A1A1A', '#E4EAF8'),
-    'ink': ('#1F2933', '#52606D', '#F0F2F5', '#F8F9FA', '#111827', '#DDE3EA'),
-    'forest': ('#1F7A5A', '#3FA983', '#EAF7F1', '#F5FBF8', '#14251E', '#D5EAE0'),
-    'clay': ('#B5552B', '#E08A5C', '#FDF0E8', '#FFF9F5', '#2A1A13', '#F2DDD0'),
-    'plum': ('#6B3FA0', '#9B6BD6', '#F3ECFB', '#FAF7FE', '#1F1729', '#E3D5F2'),
-    'gold': ('#9C7A2E', '#C9A754', '#FAF4E4', '#FDFAF0', '#241E10', '#EDE0C0'),
+    # 默认 palette = Kami 墨蓝（#1B365D）+ 暖米纸（#F5F4ED）
+    'blue': ('#1B365D', '#2D5A8A', '#EEF2F7', '#FAF9F5', '#141413', '#DEDBCF', '#F5F4ED'),
+    'ink': ('#1F2933', '#52606D', '#F0F2F5', '#F8F9FA', '#111827', '#DDE3EA', '#FFFFFF'),
+    'forest': ('#1F7A5A', '#3FA983', '#EAF7F1', '#F5FBF8', '#14251E', '#D5EAE0', '#F7FBF8'),
+    'clay': ('#B5552B', '#E08A5C', '#FDF0E8', '#FFF9F5', '#2A1A13', '#F2DDD0', '#FFFAF6'),
+    'plum': ('#6B3FA0', '#9B6BD6', '#F3ECFB', '#FAF7FE', '#1F1729', '#E3D5F2', '#FCFAFF'),
+    'gold': ('#7E5F1F', '#B08A3E', '#FAF4E4', '#FDFAF0', '#241E10', '#EDE0C0', '#FFFDF6'),
+    # 上一版默认蓝（白底 + #2F5BEA），供 theme=legacy 还原旧排版
+    'legacy_blue': ('#2F5BEA', '#7C6BF5', '#EEF3FF', '#F6F8FF', '#1A1A1A', '#E4EAF8', '#FFFFFF'),
 }
 
 THEMES = {
-    'report': dict(bf='Noto Serif CJK SC', hf='Noto Sans CJK SC', margin='22mm20mm', size='11pt', leading='0.72em', h1='19pt', h2='14pt', h3='12pt', h4='11pt', h1fill='true', h1bar='true'),
+    # 默认主题：学 Kami（暖米纸 + 墨蓝 + 标题正文同套衬线 + 纯字号层级）
+    'report': dict(bf='Noto Serif CJK SC', hf='Noto Serif CJK SC', margin='24mm22mm', size='11pt', leading='0.74em', h1='22pt', h2='15pt', h3='12.5pt', h4='11pt', h1fill='false', h1bar='false'),
     'handout': dict(bf='Noto Sans CJK SC', hf='Noto Sans CJK SC', margin='18mm16mm', size='10.5pt', leading='0.68em', h1='18pt', h2='13.5pt', h3='11.5pt', h4='10.5pt', h1fill='true', h1bar='true'),
     'resume': dict(bf='Noto Sans CJK SC', hf='Noto Sans CJK SC', margin='16mm18mm', size='10pt', leading='0.66em', h1='17pt', h2='13pt', h3='11pt', h4='10pt', h1fill='false', h1bar='true'),
     'editorial': dict(bf='Noto Serif CJK SC', hf='LXGW WenKai', margin='24mm22mm', size='11pt', leading='0.80em', h1='20pt', h2='15pt', h3='12.5pt', h4='11pt', h1fill='false', h1bar='true'),
     'minimal': dict(bf='Noto Sans CJK SC', hf='Noto Sans CJK SC', margin='25mm24mm', size='10.5pt', leading='0.70em', h1='18pt', h2='13.5pt', h3='11.5pt', h4='10.5pt', h1fill='false', h1bar='false'),
     'certificate': dict(bf='LXGW WenKai', hf='LXGW WenKai', margin='45mm32mm', size='13pt', leading='0.95em', h1='30pt', h2='18pt', h3='14pt', h4='12pt', h1fill='false', h1bar='false'),
     'slide': dict(bf='Noto Sans CJK SC', hf='Noto Sans CJK SC', margin='0mm15mm', size='13pt', leading='0.74em', h1='20pt', h2='14pt', h3='12pt', h4='11pt', h1fill='false', h1bar='false'),
+    # 学术论文：宋体正文 + 黑体标题，大边距、小正文、大行距，标题层级落差小
+    'academic': dict(bf='Noto Serif CJK SC', hf='Noto Sans CJK SC', margin='28mm26mm', size='10.5pt', leading='0.78em', h1='16pt', h2='13pt', h3='11.5pt', h4='10.5pt', h1fill='false', h1bar='false'),
+    # 简报/白皮书：黑体正文，中等边距，标题大、正文紧
+    'brief': dict(bf='Noto Sans CJK SC', hf='Noto Sans CJK SC', margin='20mm18mm', size='10.5pt', leading='0.70em', h1='24pt', h2='14pt', h3='12pt', h4='11pt', h1fill='true', h1bar='true'),
+    # 书稿：宋体，大边距，小字号、大行距（读书感）
+    'book': dict(bf='Noto Serif CJK SC', hf='Noto Serif CJK SC', margin='26mm24mm', size='10.5pt', leading='0.86em', h1='20pt', h2='14pt', h3='12pt', h4='11pt', h1fill='false', h1bar='false'),
+    # 上一版默认排版（白底 + #2F5BEA 蓝头 + 宋体正文黑体标题 + H1 底条色条）
+    # 切换：make_pdf(theme="legacy") 或 preset="legacy"；不传任何参数则走 Kami 排版
+    'legacy': dict(bf='Noto Serif CJK SC', hf='Noto Sans CJK SC', margin='22mm20mm', size='11pt', leading='0.72em', h1='19pt', h2='14pt', h3='12pt', h4='11pt', h1fill='true', h1bar='true'),
 }
 
 PKG_DIR = os.path.join(HERE, 'typst-packages')
@@ -265,7 +290,7 @@ def esc_typ(s):
     return s
 
 
-CFG_TPL = ('#let cfg = (' + chr(10) + ' accent: rgb("%s"),' + chr(10) + ' accent2: rgb("%s"),' + chr(10) + ' soft: rgb("%s"),' + chr(10) + ' soft2: rgb("%s"),' + chr(10) + ' ink: rgb("%s"),' + chr(10) + ' line: rgb("%s"),' + chr(10) + ' body-font: %s,' + chr(10) + ' head-font: %s,' + chr(10) + ' mono-font: "Noto Sans Mono CJK SC",' + chr(10) + ' base-size: %s,' + chr(10) + ' leading: %s,' + chr(10) + ' paper: %s,' + chr(10) + ' margin: %s,' + chr(10) + ' page-numbers: %s,' + chr(10) + ' header-text: %s,' + chr(10) + ' watermark: %s,' + chr(10) + ' h1-size: %s,' + chr(10) + ' h2-size: %s,' + chr(10) + ' h3-size: %s,' + chr(10) + ' h4-size: %s,' + chr(10) + ' h1-fill: %s,' + chr(10) + ' h1-bar: %s,' + chr(10) + ' slide: %s,' + chr(10) + ')' + chr(10) *2)
+CFG_TPL = ('#let cfg = (' + chr(10) + ' accent: rgb("%s"),' + chr(10) + ' accent2: rgb("%s"),' + chr(10) + ' soft: rgb("%s"),' + chr(10) + ' soft2: rgb("%s"),' + chr(10) + ' ink: rgb("%s"),' + chr(10) + ' line: rgb("%s"),' + chr(10) + ' body-font: %s,' + chr(10) + ' head-font: %s,' + chr(10) + ' mono-font: "Noto Sans Mono CJK SC",' + chr(10) + ' base-size: %s,' + chr(10) + ' leading: %s,' + chr(10) + ' paper: %s,' + chr(10) + ' margin: %s,' + chr(10) + ' page-numbers: %s,' + chr(10) + ' paper-bg: rgb("%s"),' + chr(10) + ' header-text: %s,' + chr(10) + ' watermark: %s,' + chr(10) + ' h1-size: %s,' + chr(10) + ' h2-size: %s,' + chr(10) + ' h3-size: %s,' + chr(10) + ' h4-size: %s,' + chr(10) + ' h1-fill: %s,' + chr(10) + ' h1-bar: %s,' + chr(10) + ' slide: %s,' + chr(10) + ' st-table: "%s",' + chr(10) + ' st-code: "%s",' + chr(10) + ' st-kpi: "%s",' + chr(10) + ' st-h2: "%s",' + chr(10) + ')' + chr(10) *2)
 
 
 PARAM_WARN = []
@@ -378,6 +403,45 @@ def check_font(a, key):
             "%s 写了 %s，字体库里没有（Typst 会静默回落到默认字体，不报错）%s"
             % (key, val, tip))
 
+
+# 结构样式令牌（和 palette 的「颜色」不同，管的是形状/密度/装饰）
+#   h1        : plain(纯字号) | bar(色条) | fill(浅底条) | banner(整幅色带)
+#   table     : grid(全框+斑马) | rule(只有横线)
+#   code      : box(有框灰底) | flat(无框浅底)
+#   kpi       : card(卡片有框) | bare(数字+标签，无容器)
+#   divider   : rule(细线) | none(留白)
+#   h2        : underline(下划线+色条) | plain(纯字号)
+STYLES = {
+    'kami':    dict(h1='plain',  h2='plain',     table='rule', code='flat', kpi='card', divider='rule'),
+    'classic': dict(h1='fill',   h2='underline', table='grid', code='box',  kpi='card', divider='rule'),
+    'magazine':dict(h1='plain',  h2='underline', table='rule', code='box',  kpi='card', divider='rule'),
+    'swiss':   dict(h1='plain',  h2='plain',     table='rule', code='flat', kpi='bare', divider='rule'),
+    'dense':   dict(h1='bar',    h2='plain',     table='grid', code='box',  kpi='card', divider='rule'),
+    'banner':  dict(h1='banner', h2='plain',     table='grid', code='box',  kpi='card', divider='rule'),
+}
+# 主题 → 默认 style（不传 style 时用）
+THEME_STYLE = {
+    'report': 'kami', 'handout': 'classic', 'resume': 'swiss',
+    'editorial': 'magazine', 'minimal': 'swiss', 'certificate': 'classic',
+    'slide': 'banner',
+    'academic': 'magazine', 'brief': 'dense', 'book': 'kami', 'legacy': 'classic',
+}
+
+
+def pick_style(a):
+    raw = a.get('style')
+    if raw is None or str(raw).strip() == '':
+        theme = (a.get('theme') or 'report').lower()
+        return THEME_STYLE.get(theme, 'kami')
+    st = str(raw).strip().lower()
+    if st not in STYLES:
+        PARAM_WARN.append("style 写了 %s，不存在，已用主题默认。可选：%s"
+                          % (st, "/".join(sorted(STYLES))))
+        theme = (a.get('theme') or 'report').lower()
+        return THEME_STYLE.get(theme, 'kami')
+    return st
+
+
 def pick_theme(a):
     theme = (a.get('theme') or 'report').lower()
     if theme and theme not in THEMES:
@@ -387,20 +451,44 @@ def pick_theme(a):
     return theme
 
 
+# 主题 → 默认 palette（不传 palette 时用；显式传 palette 仍然优先）
+# 原则（Kami / MiniMax 一致）：强调色跟着内容用途走，不要一律蓝。
+#   report 报告讲义     → blue   中性商业
+#   handout 课堂讲义    → forest 教育
+#   resume 简历         → ink    正式低调
+#   editorial 杂志长文  → plum   艺术设计
+#   minimal 极简技术    → ink
+#   certificate 证书庆典 → gold
+#   slide 幻灯片        → blue
+#   kami 暖纸           → kami（暖米纸 + 墨蓝，本身就是一套 palette）
+THEME_PALETTE = {
+    'report': 'blue', 'handout': 'forest', 'resume': 'ink',
+    'editorial': 'plum', 'minimal': 'ink', 'certificate': 'gold',
+    'slide': 'blue',
+    'academic': 'ink', 'brief': 'blue', 'book': 'clay', 'legacy': 'legacy_blue',
+}
+
+
 def pick_palette(a):
-    pal = (a.get('palette') or 'blue').lower()
-    if pal and pal not in PALETTES:
-        PARAM_WARN.append("palette 写了 %s，不存在，已用 blue。可选：%s"
+    raw = a.get('palette')
+    if raw is None or str(raw).strip() == '':
+        theme = (a.get('theme') or 'report').lower()
+        return THEME_PALETTE.get(theme, 'blue')
+    pal = str(raw).strip().lower()
+    if pal not in PALETTES:
+        PARAM_WARN.append("palette 写了 %s，不存在，已用主题默认。可选：%s"
                           % (pal, "/".join(sorted(PALETTES))))
-        return 'blue'
+        theme = (a.get('theme') or 'report').lower()
+        return THEME_PALETTE.get(theme, 'blue')
     return pal
 
 
 def make_cfg(a):
     theme = pick_theme(a)
     pal = pick_palette(a)
+    _st = STYLES[pick_style(a)]
     t = dict(THEMES[theme])
-    accent, accent2, soft, soft2, ink, line = PALETTES[pal]
+    accent, accent2, soft, soft2, ink, line, paper_bg = PALETTES[pal]
     if a.get('font_body'):
         t['bf'] = a['font_body']
     if a.get('font_head'):
@@ -423,7 +511,7 @@ def make_cfg(a):
     if pn is None and _is_slide:
         pn = 'false'
     pn_bool = 'false' if (pn is not None and str(pn).lower() in ('false', '0', 'no', 'off')) else 'true'
-    return CFG_TPL % (accent, accent2, soft, soft2, ink, line, tq(t['bf']), tq(t['hf']), t['size'], t['leading'], tq(paper), margin_typst(t['margin']), pn_bool, tq(a.get('header_text') or ''), tq(a.get('watermark') or ''), t['h1'], t['h2'], t['h3'], t['h4'], t['h1fill'], t['h1bar'], ('true' if _is_slide else 'false'))
+    return CFG_TPL % (accent, accent2, soft, soft2, ink, line, tq(t['bf']), tq(t['hf']), t['size'], t['leading'], tq(paper), margin_typst(t['margin']), pn_bool, paper_bg, tq(a.get('header_text') or ''), tq(a.get('watermark') or ''), t['h1'], t['h2'], t['h3'], t['h4'], t['h1fill'], t['h1bar'], ('true' if _is_slide else 'false'), _st['table'], _st['code'], _st['kpi'], _st['h2'])
 
 
 def make_cover(a, p):
@@ -464,7 +552,7 @@ def make_cover(a, p):
         L.append(' #v(10pt)')
         cells = []
         for ct, cd in cards[:3]:
-            cells.append(' block(width:100%%, radius:3pt, inset:11pt, stroke:0.5pt + rgb("%s"), fill: rgb("#FFFFFF"))[#text(font: %s, size:9pt, weight: "bold", fill: rgb("%s"))[%s]#v(4pt)#text(size:8.4pt, fill: rgb("#7A8494"))[%s]]' % (p[2], hf, p[0], esc_typ(ct), esc_typ(cd)))
+            cells.append(' block(width:100%%, radius:3pt, inset:11pt, stroke:0.5pt + rgb("%s"), fill: rgb("#FFFFFF"))[#text(font: %s, size:9pt, weight: "bold", fill: rgb("%s"))[%s]#v(4pt)#text(size:8.4pt, fill: rgb("#636D7A"))[%s]]' % (p[2], hf, p[0], esc_typ(ct), esc_typ(cd)))
         L.append(' #grid(columns: (1fr,) * %d, gutter:8pt,' % len(cards[:3]))
         L.append((',' + chr(10)).join(cells) + ',')
         L.append(' )')
@@ -473,7 +561,7 @@ def make_cover(a, p):
         L.append(' #place(bottom + left, dx:24mm, dy: -22mm, block(width:158mm)[')
         L.append(' #block(width:100%, height:0.4pt, fill: rgb("#E6EAF0"))')
         L.append(' #v(7pt)')
-        L.append(' #text(size:9.5pt, fill: rgb("#7A8494"))[%s]' % meta)
+        L.append(' #text(size:9.5pt, fill: rgb("#636D7A"))[%s]' % meta)
         L.append(' ])')
     L.append(' ]')
     L.append(']')
@@ -506,9 +594,24 @@ def cmd_build(a):
     if _preset_name:
         _pp = find_preset(_preset_name)
         if _pp is None:
+            _bt = find_template(_preset_name)
+            if _bt is not None:
+                # 内置模板：一套完整配方（theme/palette/style/params/prompt）
+                _pp = {'name': str(_preset_name), 'aliases': [],
+                       'params': dict(_bt.get('params') or {}),
+                       'prompt': _bt.get('prompt') or '',
+                       'note': '内置模板', 'builtin': True}
+                # 模板里的 theme/palette/style 也要作为默认值补上
+                if _bt.get('theme') and not a.get('theme'):
+                    a['theme'] = _bt['theme']
+                if _bt.get('palette') and not a.get('palette'):
+                    a['palette'] = _bt['palette']
+                if _bt.get('style') and not a.get('style'):
+                    a['style'] = _bt['style']
+        if _pp is None:
             PARAM_WARN.append(
-                "preset=%s 找不到；调 pdf_presets action=list 看有哪些方案。本次按无预设走"
-                % str(_preset_name)[:40])
+                "preset=%s 找不到；可用内置模板：%s，或调 pdf_presets action=list 看自建方案。本次按无预设走"
+                % (str(_preset_name)[:40], "/".join(sorted(BUILTIN_TEMPLATES))))
         else:
             _cur_preset = _pp
             _pv = _pp.get("params") or {}
@@ -681,9 +784,33 @@ def cmd_build(a):
         allw.append("【体积】%.1f MB（%d 个内嵌图），偏大。可用 compress_pdf 或先压图片"
                     % (_sz_mb, _npng))
 
+    # ── 排版质量评分：与 pdf_lint 同一套 pdfqa，不重复判 ──
+    _qa_score = None
+    try:
+        import pdfqa as _pq
+        _fz2 = get_fitz()
+        _d3 = _fz2.open(outpath)
+        _qiss, _qst = _pq.check(_d3)
+        _fills = _pq.page_fill(_d3)
+        _d3.close()
+        _lw = []
+        for _a in _anom:
+            _lw.append({'kind': _a[0]})
+        _lw += [{'kind': x.get('code')} for x in _qiss]
+        _sc = _pq.score(_lw, fill_stats=_fills)
+        _qa_score = {'score': _sc['score'], 'grade': _sc['grade'],
+                     'typography': _sc['breakdown']['typography']}
+        if _sc['score'] < 90:
+            _top = ', '.join('%s×%d' % (d['code'], d['count']) for d in _sc['deductions'][:3])
+            allw.append('【排版质量】%d 分（%s）%s；用 pdf_lint 看细节'
+                        % (_sc['score'], _sc['grade'], ('：' + _top) if _top else ''))
+    except Exception:
+        _qa_score = None
+
     out(output=outpath, bytes=os.path.getsize(outpath), pages=pages,
         theme=pick_theme(a), palette=pal, engine='typst',
         warnings=allw if allw else None,
+        quality=_qa_score,
         layout_check='%d 处问题' % len(_anom) if _anom else 'clean',
         preset=(_cur_preset or {}).get("name"),
         preset_prompt=(_cur_preset or {}).get("prompt") or None,
@@ -1288,41 +1415,8 @@ def cmd_lint(a):
     # ⑦ 页面填充度（纯信息，不进 errors/warns、不影响 clean 判定）
     # 用户要求：只提醒，不带有倾向 —— 只报数字与占比，不给 fix、不定级别。
     # 算法：页面切 12x16 格，统计有内容的格占比（文字 / 图形 / 图片 bbox）。
-    fill_stats = []
-    try:
-        GW, GH = 12, 16
-        for i in range(n):
-            pg = doc[i]
-            r = pg.rect
-            cells = set()
-            def _mark(x0, y0, x1, y1):
-                for cy in range(max(0, int(y0 / r.height * GH)), min(GH - 1, int(y1 / r.height * GH)) + 1):
-                    for cx in range(max(0, int(x0 / r.width * GW)), min(GW - 1, int(x1 / r.width * GW)) + 1):
-                        cells.add((cy, cx))
-            for b in pg.get_text("blocks"):
-                if len(b) >= 4:
-                    _mark(b[0], b[1], b[2], b[3])
-            try:
-                for dr in pg.get_drawings():
-                    rr = dr.get("rect")
-                    if rr:
-                        _mark(rr.x0, rr.y0, rr.x1, rr.y1)
-            except Exception:
-                pass
-            try:
-                for ii in pg.get_image_info():
-                    rr = ii.get("bbox")
-                    if rr:
-                        _mark(rr[0], rr[1], rr[2], rr[3])
-            except Exception:
-                pass
-            fill = round(len(cells) * 100.0 / (GW * GH))
-            _one = dict(page=i + 1, fill_pct=fill)
-            if fill < 25 or fill > 88:
-                _one["flag"] = "low" if fill < 25 else "high"
-            fill_stats.append(_one)
-    except Exception:
-        fill_stats = []
+    import pdfqa as _pq_fill
+    fill_stats = _pq_fill.page_fill(doc)
 
     # ⑥ 字体未嵌入
     try:
@@ -1341,11 +1435,37 @@ def cmd_lint(a):
         pass
 
     doc.close()
+    # ── ⑧ 文字排版质量（pdfqa）：孤行 / 对比度 / 脚注字号 / 表跨页 / 避头尾 ──
+    # 与上面 ①~⑦ 不重叠：那几项管几何与字体，这几项管文字排版。
+    qa_issues = []
+    qa_stats = None
+    try:
+        import pdfqa
+        try:
+            doc2 = fz.open(src)
+            qa_issues, qa_stats = pdfqa.check(doc2, max_pages=max_pages)
+            doc2.close()
+        except Exception:
+            qa_issues, qa_stats = [], None
+    except Exception:
+        qa_issues = []
+
+    all_issues = list(issues) + list(qa_issues)
+    try:
+        import pdfqa
+        sc = pdfqa.score(all_issues, fill_stats=fill_stats)
+    except Exception:
+        sc = None
+
     errs = len([x for x in issues if x.get('level') == 'error'])
     warns = len([x for x in issues if x.get('level') == 'warn'])
+    _qa_n = len(qa_issues)
     out(source=src, pages=total, scanned=n, errors=errs, warns=warns,
         fill_stats=fill_stats if fill_stats else None,
-        clean=(errs == 0), issues=issues)
+        clean=(errs == 0), issues=issues,
+        qa_issues=(qa_issues if qa_issues else None),
+        qa_stats=qa_stats,
+        quality=(sc or None))
 
 
 def _all_faces(a):
@@ -2034,6 +2154,60 @@ def cmd_listfonts(a):
         names = list(cjk)
     out(total=len(names), fonts=names, cjk=cjk if cjk else None, cjk_count=len(cjk),
         query=q or None, hint="写 font_body / font_head 时从这里面挑，不要猜名字")
+
+
+
+# 内置模板（开箱即用；preset 名直接引用，用户自建 preset 优先级更高）
+# 一套模板 = theme + palette + style + 参数覆盖 + prompt（给 AI 的排版规则）
+BUILTIN_TEMPLATES = {
+    'kami': {
+        'theme': 'report', 'palette': 'blue', 'style': 'kami',
+        'params': {'font_body': 'Noto Serif CJK SC', 'font_head': 'Noto Serif CJK SC',
+                   'margin': '24mm 22mm', 'base_size': '11pt', 'leading': '0.74em'},
+        'prompt': 'Kami 式：暖米纸底 + 墨蓝一个强调色；标题与正文同一套衬线；'
+                  'H1/H2 不画底条不画色条（纯字号层级）；表格只有横线；代码块无边框；'
+                  '关键数字用无容器 statrow（大数字+小标签），不要卡片。',
+    },
+    'classic': {
+        'theme': 'handout', 'palette': 'forest', 'style': 'classic',
+        'params': {'base_size': '10.5pt', 'leading': '0.68em'},
+        'prompt': '经典讲义：标题带浅底条 + 色条；表格全框 + 斑马纹；KPI 用卡片；'
+                  '正文紧排，多用 side2 / side3 并排。',
+    },
+    'magazine': {
+        'theme': 'editorial', 'palette': 'plum', 'style': 'magazine',
+        'params': {'leading': '0.80em'},
+        'prompt': '杂志稿：楷体标题 + 宋体正文；H2 下划线 + 色条；表格只有横线；'
+                  '大页边距，图文混排，引用用 quietquote。',
+    },
+    'swiss': {
+        'theme': 'minimal', 'palette': 'ink', 'style': 'swiss',
+        'params': {},
+        'prompt': '瑞士风：墨黑单一强调色；标题纯字号；无容器 KPI（statrow）；'
+                  '表格只有横线；代码块无边框；大量留白。',
+    },
+    'dense': {
+        'theme': 'handout', 'palette': 'ink', 'style': 'dense',
+        'params': {'base_size': '10pt', 'leading': '0.68em', 'margin': '14mm 13mm'},
+        'prompt': '密排速查：H1 带色条；能用 side3 / tasklist 就并排；'
+                  '少留白，但不堆 callout（连续不超 2 个）。',
+    },    'legacy': {
+        'theme': 'legacy', 'palette': 'legacy_blue', 'style': 'classic',
+        'params': {'font_body': 'Noto Serif CJK SC', 'font_head': 'Noto Sans CJK SC',
+                   'margin': '22mm 20mm', 'base_size': '11pt', 'leading': '0.72em'},
+        'prompt': '上一版默认排版：白底 + #2F5BEA 蓝头；宋体正文黑体标题；'
+                  'H1 浅底条+色条、H2 下划线+色条；表格全框斑马纹、代码块有框灰底、KPI 卡片。',
+    },
+
+}
+
+
+def find_template(key):
+    """按模板名（忽略大小写）找内置模板"""
+    if not key:
+        return None
+    k = str(key).strip().lower()
+    return BUILTIN_TEMPLATES.get(k)
 
 
 PRESETS_FILE = "/sdcard/Download/Operit/projects/ai-pdf/presets.json"
