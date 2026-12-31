@@ -1,6 +1,6 @@
 # ai_pdf
 
-给 AI 用的中文 PDF 排版包：Markdown 进，Typst 级排版出。27 个工具、10 版式、6 结构样式、5 内置模板、6 配色、学科图形、拼贴版面
+给 AI 用的中文 PDF 排版包：Markdown 进，Typst 级排版出。27 个工具、11 版式、6 结构样式、6 内置模板、7 配色、19 条排版判据、学科图形、拼贴版面
 
 排版正确性由转换器保证，不指望模型写对 Typst。括号、模式、转义对 LLM 太脆弱，所以输入锁死在 Markdown，转换层承担全部语法责任。3 页文档 0.6–1 秒。
 
@@ -11,7 +11,7 @@ Markdown ──► pandoc AST ──► Typst ──► PDF
 
 ## 功能
 
-- 7 版式 × 6 配色，含 16:9 幻灯片（8 种预设版式）
+- 11 版式 × 7 配色（含 16:9 幻灯片 8 种预设版式）；6 套结构样式（kami / classic / magazine / swiss / dense / banner）；6 套内置模板
 - 50+ 内容组件；7 种版面骨架
 - v2.9 加 5 个外部包组件：多栏题目 tasklist、变号表 vartable、坐标纸 graphpaper、题记 epigraph、电路图 circuit（ohmage，200+ 元件）；flush_bottom=true 让页底齐平（等宽双栏/三栏、2:1 与 1:2 主次栏、3:1、双栏流），按 `###` 标题切列
 - 12 类学科图形：函数图、平面几何、立体几何、化学结构式、分子模型、原子结构、电场线、韦恩图、三视图、光路图、受力分析、流程图；其中 11 个可在正文直接写
@@ -83,17 +83,18 @@ cd lib && python3 core.py build '{"md_file":"a.md","out":"a.pdf","theme":"report
 
 ```
 lib/
-├── core.py         2136 行  Typst 后端：cfg / 封面 / 编译 / 27 个 PDF 命令
-├── md2typst.py     3694 行  Markdown → Typst（pandoc JSON AST）
-├── theme2.typ      1648 行  主题引擎：页面 / 标题 / 组件 / 幻灯片 / 学科图形
-├── gen_package.py   969 行  打包器（base64 内嵌 → 单文件 js）
+├── core.py         2320 行  Typst 后端：cfg / 封面 / 编译 / 27 个 PDF 命令
+├── md2typst.py     4043 行  Markdown → Typst（pandoc JSON AST）
+├── theme2.typ      1792 行  主题引擎：页面 / 标题 / 组件 / 幻灯片 / 学科图形
+├── gen_package.py  1084 行  打包器（base64 内嵌 → 单文件 js）
 ├── pdfxray.py       864 行  PDF 反向解析：字符画（含位图明暗）/ 可疑项 / 特效清单
+├── pdfqa.py         650 行  文字排版质量判据（12 条）+ 填充度 + 0-100 评分
 ├── mermaid.py       631 行  flowchart
 ├── mermaid2.py      590 行  sequence / gantt / classDiagram
 ├── qrgen.py         412 行  QR 编码器（零依赖）
 ├── texmath.py       340 行  LaTeX → Typst 数学
 ├── imgsrc.py        296 行  取图：下载 + 缓存
-├── fxgen.py         213 行  SVG 特效生成
+├── fxgen.py         268 行  SVG 特效生成
 ├── oklch.py         161 行  OKLab/OKLCH + 明度阶梯
 ├── colorkit.py       93 行  WCAG 2.1 对比度
 └── typst-libs/      60 文件  meander（环绕）+ basho（竖排）
