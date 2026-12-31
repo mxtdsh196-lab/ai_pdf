@@ -28,9 +28,18 @@ CONTRAST_LARGE = 3.0        # WCAG AA 大字（≥18pt）
 LARGE_TEXT_PT = 18.0
 SPLIT_BOTTOM = 0.88         # 表格结束在页底 88% 以下 → 跨页风险
 SPLIT_TOP = 0.15            # 下一页开头 15% 内有表格 → 同上
+HEADING_RHYTHM_MIN_LINES = 2  # 标题与下一个标题之间至少 2 行正文（Bookify heading rhythm）
+HEADING_RHYTHM_BAND = 0.58     # 标题下沿到正文基线超过这个比例*正文行高 → 算空标题
+LINE_MEASURE_MAX_EM = 44.0  # 正文一行超过 44 个汉字宽度 → 行宽过宽（中文长文宜 30~40）
+LINE_MEASURE_MIN_N = 4      # 至少 4 行正文样本才判，防误报
+GAP_MIN_PT = 1.5             # 汉字↔行内公式之间至少要有这个间隙，否则算贴死（typst#2703）
 MAX_PER_CODE = 6            # 同一 code 最多报 6 条，防刷屏
 KINSOKU = '，。、；：？！）》】」』〕〉…—'   # 不能在行首的标点（不含 ·——那是列表标记）
 KINSOKU_HEAD_OPEN = '（《【「『〔〈“‘'           # 不能在行尾的标点
+ELLIPSIS_BAD = ('\u2026', '...')   # 单个…或三个半角点：中文应写 六点「……」
+DASH_BAD = ('---', '--')          # 半角连字符当破折号：中文应写「——」
+FULLWIDTH_ASCII = '[\uff21-\uff3a\uff41-\uff5a\uff10-\uff19]'  # 全角字母/数字（clreq：文本应存半角）
+
 
 
 def _luma(hexs):
@@ -141,6 +150,7 @@ def _spans(p):
                     'bbox': sp.get('bbox'),
                     'size': sp.get('size') or 0.0,
                     'color': _hex_from_int(sp.get('color')),
+                    'font': sp.get('font') or '',
                 })
             if texts:
                 out.append({'spans': texts, 'bbox': ln.get('bbox')})
@@ -310,6 +320,48 @@ def check(doc, max_pages=None):
                         hint='脚注字号提到 7pt 以上，或改用正常段落'))
                     break
 
+        # ── 3b) 标题节奏：标题之间至少 2 行正文（Bookify heading rhythm）──
+        # 连续标题（A 标题后面紧跟 B 标题）最常见的流水式堆砌表现；
+        # 或标题与下一个标题之间只有 1 行正文 → 警告（不影响内容，但难看）。
+        _heads = []
+        for _li, ln in enumerate(lines):
+            szs = [sp['size'] for sp in ln['spans'] if sp['text'].strip()]
+            top_sz = max(szs) if szs else 0
+            low_sz = min(szs) if szs else 0
+            txt = ''.join(sp['text'] for sp in ln['spans']).strip()
+            if not (top_sz >= head_pt and low_sz >= head_pt and 0 < len(txt) <= 60):
+                continue
+            # 排除 KPI 数字：它下一行紧跟小字号标签（字号 < 正文），真标题后面接正文
+            if _li + 1 < len(lines):
+                _nx = lines[_li + 1]
+                _nxs = [sp['size'] for sp in _nx['spans'] if sp['text'].strip()]
+                _nxt = ''.join(sp['text'] for sp in _nx['spans']).strip()
+                if _nxs and max(_nxs) < body_pt * 0.95 and 0 < len(_nxt) <= 14:
+                    continue
+            _heads.append(ln)
+        if len(_heads) >= 2:
+            # 用正文行高估算：行数 = (两个标题之间的纵向距离) / (正文行高)
+            _body_lh = 0.0
+            try:
+                _bl = [(ln['bbox'][3] - ln['bbox'][1]) for ln in lines
+                       if ln['spans'] and max(sp['size'] for sp in ln['spans']) < head_pt]
+                if _bl:
+                    _bl.sort()
+                    _body_lh = _bl[len(_bl) // 2]
+            except Exception:
+                _body_lh = 0.0
+            if _body_lh <= 0:
+                _body_lh = max(body_pt * 1.4, 12.0)
+            for a, b in zip(_heads, _heads[1:]):
+                gap = b['bbox'][1] - a['bbox'][3]
+                n_body = gap / _body_lh
+                if n_body < HEADING_RHYTHM_MIN_LINES:
+                    issues.append(dict(
+                        page=i + 1, code='HEADING_RHYTHM', level='warn',
+                        msg='标题后面正文不足 2 行就要接下一个标题（间距约 %.1f 行）：%r' % (
+                            n_body, ''.join(sp['text'] for sp in a['spans']).strip()[:20]),
+                        hint='在标题之间补正文，或用 ::: keep 把标题与正文绑在一起；避免连续堆标题'))
+
         # ── 4) 表跨页 ──
         tables = _find_tables(draws, page_w, page_h)
         for (t0, t1, nlines) in tables:
@@ -338,6 +390,125 @@ def check(doc, max_pages=None):
                         page=i + 1, code='KINSOKU_TAIL', level='warn',
                         msg='行尾出现不能结尾的标点 %r：%r' % (t[-1], t[-16:]),
                         hint='在括号后加断行点或调行宽'))
+
+        # ── 6) 中文标点形式：省略号要六点、破折号要占两字（掘金排版指南两条）──
+        for ln in lines:
+            for sp in ln['spans']:
+                _t = sp['text']
+                if not _t:
+                    continue
+                # 只报「单个 …」：正确的「……」是两个连续 U+2026，不算错。
+                if '\u2026' in _t:
+                    _single = False
+                    for _k2, _ch in enumerate(_t):
+                        if _ch == '\u2026':
+                            _prev = _t[_k2 - 1] if _k2 > 0 else ''
+                            _next = _t[_k2 + 1] if _k2 + 1 < len(_t) else ''
+                            if _prev != '\u2026' and _next != '\u2026':
+                                _single = True
+                                break
+                    if _single:
+                        issues.append(dict(
+                            page=i + 1, code='PUNCT_FORM', level='warn',
+                            msg='省略号只写了一个「…」（中文应写六点「……」占两字宽）',
+                            hint='把单个 … 换成两个：……'))
+                if '...' in _t:
+                    issues.append(dict(
+                        page=i + 1, code='PUNCT_FORM', level='warn',
+                        msg='省略号写成了三个半角点「...」（中文应写「……」）',
+                        hint='把 ... 换成 ……'))
+                if '---' in _t or _t.strip() == '--':
+                    issues.append(dict(
+                        page=i + 1, code='PUNCT_FORM', level='warn',
+                        msg='破折号写成了半角连字符（中文应写「——」占两字宽）',
+                        hint='把 --- / -- 换成 ——'))
+
+        # ── 7) 行宽（中文长文一行不宜超过 44 字宽）──
+        _ems = []
+        for ln in lines:
+            _sp = [sp for sp in ln['spans'] if sp['text'].strip()]
+            if not _sp:
+                continue
+            if abs(max(sp['size'] for sp in _sp) - body_pt) > 0.25:
+                continue
+            _txt = ''.join(sp['text'] for sp in _sp)
+            _cjk = sum(1 for ch in _txt if '\u4e00' <= ch <= '\u9fff')
+            if _cjk < 3:
+                continue
+            _bb = ln.get('bbox')
+            if not _bb or body_pt <= 0:
+                continue
+            _ems.append((_bb[2] - _bb[0]) / body_pt)
+        if len(_ems) >= LINE_MEASURE_MIN_N:
+            _ems.sort()
+            _med = _ems[len(_ems) // 2]
+            if _med > LINE_MEASURE_MAX_EM:
+                issues.append(dict(
+                    page=i + 1, code='LINE_MEASURE', level='warn',
+                    msg='正文行宽约 %.0f 个汉字（中位 %.1fem，建议 ≤%.0fem）' % (
+                        _med, _med, LINE_MEASURE_MAX_EM),
+                    hint='加大左右边距或换 margin 更宽的主题/模板；中文长文一行 30~40 字最好读'))
+
+        # ── 8) 汉字与行内公式贴死（typst#2703：CJK-Latin-spacing 不作用于 inline equation）──
+        # 只看 Math 字体 span 与汉字 span 的相邻边界；间距 < GAP_MIN_PT 算贴死。
+        _row = []
+        for _ln in lines:
+            _sp = [sp for sp in _ln['spans'] if sp['text'].strip()]
+            if not _sp:
+                continue
+            _sp.sort(key=lambda sp: sp['bbox'][0])
+            _row.append(_sp)
+        def _is_math_span(sp):
+            # 先是字体线索，再用「内容是否含数学 Unicode 字符」排除 CambriaMath 排带圈数字（⑪）的误报
+            f = (sp.get('font') or '')
+            if not ('Math' in f or 'math' in f.lower()):
+                return False
+            t = sp.get('text') or ''
+            if any('\U0001D400' <= ch <= '\U0001D7FF' for ch in t):
+                return True
+            if any(ch in t for ch in '+=×÷∑∫√∞≠≤≥→'):
+                return True
+            # 字母 = 1 这类单字母也算
+            return len(t) <= 2 and any('a' <= ch.lower() <= 'z' for ch in t)
+        for _sp in _row:
+            for _a, _c in zip(_sp, _sp[1:]):
+                _am = _is_math_span(_a)
+                _cm = _is_math_span(_c)
+                if not (_am or _cm):
+                    continue
+                _ta = _a['text'].rstrip()
+                _tc = _c['text']
+                if not _ta:
+                    continue
+                _cjk_a = '\u4e00' <= _ta[-1] <= '\u9fff'
+                _stripped = _tc.lstrip()
+                if not _stripped:
+                    continue
+                _cjk_c = '\u4e00' <= _stripped[0] <= '\u9fff'
+                if not ((_cjk_a and _cm) or (_am and _cjk_c)):
+                    continue
+                if _tc[:1] == ' ':
+                    continue
+                _gap = _c['bbox'][0] - _a['bbox'][2]
+                if _gap < GAP_MIN_PT:
+                    issues.append(dict(
+                        page=i + 1, code='CJK_LATIN_GAP', level='warn',
+                        msg='汉字与行内公式贴死（间距 %.2fpt）：%r' % (
+                            _gap, (_ta[-6:] + '|' + _stripped[:8])),
+                        hint='Typst 不给行内公式补中西文间距（typst#2703）；在 theme 里加 '
+                             'show math.equation.where(block: false): it => h(0.25em, weak: true) + it + h(0.25em, weak: true)'))
+
+        # ── 9) 全角 ASCII 字母/数字（clreq：Latin/numeric run 应存半角）──
+        for _ln in lines:
+            _t = ''.join(sp['text'] for sp in _ln['spans']).strip()
+            if not _t:
+                continue
+            import re as _re
+            if _re.search(FULLWIDTH_ASCII, _t):
+                issues.append(dict(
+                    page=i + 1, code='FULLWIDTH_ASCII', level='warn',
+                    msg='全角字母/数字（应改用半角）：%r' % _t[:24],
+                    hint='把 ＡＰＩ / ２０２６ 这类全角字符换成半角 ASCII 字母数字'))
 
     # ── 按 code 聚合成最多 MAX_PER_CODE 条 ──
     out = []
@@ -376,6 +547,11 @@ WEIGHTS = {
     'TABLE_SPLIT_ACROSS_PAGES': 4,
     'KINSOKU_HEAD': 2,
     'KINSOKU_TAIL': 2,
+    'HEADING_RHYTHM': 2,
+    'PUNCT_FORM': 2,
+    'LINE_MEASURE': 2,
+    'CJK_LATIN_GAP': 2,
+    'FULLWIDTH_ASCII': 1,
     'SPARSE_PAGE': 2,
 }
 CAP_PER_CODE = 3          # 同一个 code 最多扣 3 次，防单项把总分拉到 0
