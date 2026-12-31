@@ -299,7 +299,7 @@ tools.append({
 
 tools.append({
  'name': 'pdf_lint',
- 'description': {'zh': '程序化版式体检 + 排版质量评分。返回：① 几何/字体检查（空白页、文字溢出页边、贴边、图片 DPI、页面尺寸、字体未嵌入）② **文字排版质量检查**（孤行寡头 ORPHAN_HEADING、对比度 LOW_CONTRAST、脚注过小 FOOTNOTE_TOO_SMALL、表跨页 TABLE_SPLIT_ACROSS_PAGES、标点避头尾 KINSOKU_HEAD/TAIL）③ **quality：0-100 分 + 等级 A~F + 扣分明细**（含 SPARSE_PAGE 页面稀疏折算，仅多页生效；与 blank_page 互斥）。同一 code 最多报 6 条、最多扣 3 次，不会刷屏。对比度按 WCAG（正文≥4.5、≥18pt 大字≥3），半透明/渐变底不判。仍不查内容完整性（组件压穿、文字被裁、豆腐块）—— 需看图确认。',
+ 'description': {'zh': '程序化版式体检 + 排版质量评分。返回：① 几何/字体检查（空白页、文字溢出页边、贴边、图片 DPI、页面尺寸、字体未嵌入）② **文字排版质量检查**（孤行寡头 ORPHAN_HEADING、对比度 LOW_CONTRAST、脚注过小 FOOTNOTE_TOO_SMALL、表跨页 TABLE_SPLIT_ACROSS_PAGES、标点避头尾 KINSOKU_HEAD/TAIL、标题节奏 HEADING_RHYTHM（标题之间正文不足 2 行）、中文标点形式 PUNCT_FORM（单个…或...写成省略号）、行宽 LINE_MEASURE（正文一行超 44 个汉字宽）、汉字与行内公式贴死 CJK_LATIN_GAP（typst#2703，主题已自动补 0.25em 间距）、全角字母数字 FULLWIDTH_ASCII（应存半角））③ **quality：0-100 分 + 等级 A~F + 扣分明细**（含 SPARSE_PAGE 页面稀疏折算，仅多页生效；与 blank_page 互斥）。同一 code 最多报 6 条、最多扣 3 次，不会刷屏。对比度按 WCAG（正文≥4.5、≥18pt 大字≥3），半透明/渐变底不判。仍不查内容完整性（组件压穿、文字被裁、豆腐块）—— 需看图确认。',
   'en': 'Programmatic layout lint + typography quality score. Returns: (1) geometry/font checks (blank page, overflow, near-edge, low-DPI image, page size mismatch, non-embedded font) (2) typography checks (orphan heading, WCAG contrast, footnote too small, table split across pages, kinsoku) (3) quality: 0-100 score + grade A-F + deduction breakdown. Same code capped at 6 reports / 3 deductions. Still does NOT verify content integrity — inspect the render.'},
  'parameters': [
   {'name': 'pdf_path', 'description': {'zh': 'PDF 路径', 'en': 'PDF 路径'}, 'type': 'string', 'required': True},
@@ -440,7 +440,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.9.2',
+ 'version': '2.9.3',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
