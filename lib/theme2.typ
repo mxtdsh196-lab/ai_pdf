@@ -189,6 +189,9 @@
 #set par(leading: cfg.leading, justify: true, spacing: 1.05em)
 #set block(spacing:0pt)
 #show math.equation.where(block: true): it => block(above: 0.85em, below: 0.85em)[#it]
+// Typst 不会在行内公式与汉字之间加中西文间距（typst#2703）——
+// 两侧补 weak 间距；weak 在行首行尾会被丢弃，不会撑坏首行缩进/居中。
+#show math.equation.where(block: false): it => h(0.25em, weak: true) + it + h(0.25em, weak: true)
 
 // page.margin 可能是单个 length，也可能是四边 tuple；取左边距统一走这个
 #let _pg-ml(m) = if type(m) == dictionary { m.left } else { m }
@@ -276,11 +279,14 @@
 ]
 
 // ---------- 代码 ----------
-#show raw.where(block: false): it => box(
-  radius: 2pt, fill: soft, inset: (x: 3pt, y: 0.8pt),
-)[
-  #text(font: mf, size: bs * 0.88, fill: accent, hyphenate: false)[#it.text]
-]
+// raw 也不享中西文间距（typst#2702）：box 本身不带间距，两侧补 weak 间距。
+#show raw.where(block: false): it => {
+  h(0.25em, weak: true) + box(
+    radius: 2pt, fill: soft, inset: (x: 3pt, y: 0.8pt),
+  )[
+    #text(font: mf, size: bs * 0.88, fill: accent, hyphenate: false)[#it.text]
+  ] + h(0.25em, weak: true)
+}
 
 #show raw.where(block: true): it => block(
   width: 100%, radius: if cfg.st-code == "flat" { 4pt } else { 3pt },
