@@ -342,7 +342,7 @@ tools.append({
  ]})
 tools.append({
  'name': 'list_fonts',
- 'description': {'zh': '列出字体库里全部可用字体 family（正向列举）。写 font_body / font_head 前先调它，不用猜字体名。可选 query 关键词过滤（如 "CJK"、"WenKai"），cjk=true 只列中文字体（用 cmap 判的，不看名字猜）。', 'en': 'List all available font families in the library (forward lookup). Optional query filter; cjk=true lists CJK-capable fonts only (by cmap).'},
+ 'description': {'zh': '列出字体库里全部可用字体 family（正向列举）。写 font_body / font_head 前先调它，不用猜字体名。可选 query 关键词过滤（如 "CJK"、"WenKai"），cjk=true 只列中文字体（用 cmap 判的，不看名字猜）。集合含系统字体（Noto CJK SC 等默认字体在列）。', 'en': 'List all available font families in the library (forward lookup). Optional query filter; cjk=true lists CJK-capable fonts only (by cmap).'},
  'parameters': [
  {'name': 'query', 'description': {'zh': '按名字过滤，如 CJK / WenKai / Sans', 'en': 'filter'}, 'type': 'string', 'required': False},
  {'name': 'cjk', 'description': {'zh': 'true 只列中文字体', 'en': 'only CJK'}, 'type': 'boolean', 'required': False},
@@ -440,7 +440,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.9.3',
+ 'version': '2.9.5',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -915,10 +915,27 @@ async function batch_pdf(p) {
 //纯静态工具用：不跑 ensure()。
 // ensure()在版本变化后要解包267个文件（实测约18s），而 list_pdf_themes
 //只是返回硬编码清单，没理由等它。
+// v2.9.5: 失败结果（data.success===false）原先只把 error 放在 data 里，信封
+// 顶层没有 error 字段，宿主失败分支无内容可渲染——实测 pdf_info/compress_pdf
+// 对缺失文件回给用户的是空错误。这里把 error/error_type/hint 提升到顶层。
+function _envelope(data) {
+ const ok = !!(data && data.success !== false);
+ const env = { success: ok, data: data };
+ if (!ok) {
+  env.error = (data && (data.error || data.message)) || 'backend error';
+  // 宿主渲染约定有两种（实测已上线包：ola-bridge 用 error、
+  // terminal-enhancer 用 message），顶层两个键都带上，
+  // 不管宿主认哪个都能显示出错误文本。
+  env.message = env.error;
+  if (data && data.error_type) env.error_type = data.error_type;
+  if (data && data.hint) env.hint = data.hint;
+ }
+ return env;
+}
+
 function wrapStatic(fn) {
  return async function (params) {
-   const data = await fn(params || {});
-  complete({ success: !!(data && data.success !== false), data: data });
+   complete(_envelope(await fn(params || {})));
  };
 }
 
@@ -926,8 +943,7 @@ function wrap(fn) {
  return async function (params) {
  try {
  await ensure();
- const data = await fn(params || {});
- complete({ success: !!(data && data.success !== false), data: data });
+ complete(_envelope(await fn(params || {})));
  } catch (e) {
  // 诊断：部分分支（如 compress_pdf 在 await 之后 throw）宿主会报空错误。
  // 把现场写到 /last_error.log，下次复现直接看文件而不是猜。
