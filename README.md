@@ -83,12 +83,12 @@ cd lib && python3 core.py build '{"md_file":"a.md","out":"a.pdf","theme":"report
 
 ```
 lib/
-├── core.py         2320 行  Typst 后端：cfg / 封面 / 编译 / 27 个 PDF 命令
+├── core.py         2353 行  Typst 后端：cfg / 封面 / 编译 / 27 个 PDF 命令
 ├── md2typst.py     4043 行  Markdown → Typst（pandoc JSON AST）
 ├── theme2.typ      1792 行  主题引擎：页面 / 标题 / 组件 / 幻灯片 / 学科图形
-├── gen_package.py  1084 行  打包器（base64 内嵌 → 单文件 js）
+├── gen_package.py  1100 行  打包器（base64 内嵌 → 单文件 js）
 ├── pdfxray.py       864 行  PDF 反向解析：字符画（含位图明暗）/ 可疑项 / 特效清单
-├── pdfqa.py         650 行  文字排版质量判据（12 条）+ 填充度 + 0-100 评分
+├── pdfqa.py         661 行  文字排版质量判据（12 条）+ 填充度 + 0-100 评分
 ├── mermaid.py       631 行  flowchart
 ├── mermaid2.py      590 行  sequence / gantt / classDiagram
 ├── qrgen.py         412 行  QR 编码器（零依赖）
