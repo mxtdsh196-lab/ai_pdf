@@ -203,9 +203,9 @@ Bug 和需求欢迎提 issue。
 
 ```
 dist/ai_pdf.js
-大小：3288517 字节
-sha256：ab4531075bd5d5ef2eef57271eba22ca6ea0c18d79fdda73ae9faa3df427fd9e
-Release：v2.9.4
+大小：3294382 字节
+sha256：94c6c72fba1d8e91ac00dcca978c05672831dab765924581ab51501851addadf
+Release：v2.9.5
 ```
 
 ## 提交步骤（网页端）
