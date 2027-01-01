@@ -381,10 +381,14 @@ def check(doc, max_pages=None):
                     continue
                 # 行首如果是不可断头标点
                 if t[0] in KINSOKU and not _is_list_marker(t):
-                    issues.append(dict(
-                        page=i + 1, code='KINSOKU_HEAD', level='warn',
-                        msg='行首出现不能开头的标点 %r：%r' % (t[0], t[:16]),
-                        hint='在标点前手动插入零宽空格或改字数'))
+                    # v2.9.5: 行首「……」是合法六点省略号（两个 U+2026 连排），
+                    # 不报；孤立单个 … 行首仍报（与 PUNCT_FORM 同口径）。
+                    # 以前把省略号开头的段落误报 KINSOKU_HEAD。
+                    if not (t[0] == '…' and t.startswith('……')):
+                        issues.append(dict(
+                            page=i + 1, code='KINSOKU_HEAD', level='warn',
+                            msg='行首出现不能开头的标点 %r：%r' % (t[0], t[:16]),
+                            hint='在标点前手动插入零宽空格或改字数'))
                 if t[-1] in KINSOKU_HEAD_OPEN:
                     issues.append(dict(
                         page=i + 1, code='KINSOKU_TAIL', level='warn',
@@ -579,7 +583,14 @@ def page_fill(doc):
             try:
                 for dr in pg.get_drawings():
                     rr = dr.get('rect')
-                    if rr: _mark(rr.x0, rr.y0, rr.x1, rr.y1)
+                    if not rr: continue
+                    # v2.9.5: 整页大面积填充块是纸张底色/底纹（如默认 Kami
+                    # 主题的 paper-bg #F5F4ED），不是内容——以前无过滤，任何
+                    # 带纸底主题 fill_pct 恒 100。阈值 0.9：h1 色带(~6%)等
+                    # 真实内容色块不受影响。
+                    if (rr.width * rr.height) >= 0.9 * (r.width * r.height):
+                        continue
+                    _mark(rr.x0, rr.y0, rr.x1, rr.y1)
             except Exception: pass
             try:
                 for ii in pg.get_image_info():
