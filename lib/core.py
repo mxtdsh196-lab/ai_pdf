@@ -56,6 +56,12 @@ if not os.path.isdir(PKG_DIR):
 
 FONT_DIRS = ['/sdcard/Download/Operit/projects/ai-pdf/fonts', '/sdcard/Download/ai_pdf_fonts', os.path.join(HERE, 'fonts')]
 
+# v2.9.5: 系统字体目录。typst 渲染会兜底用这里的字体（默认中文字体
+# Noto Serif/Sans CJK SC 就来自 /usr/share/fonts），但 _all_faces/字体工具
+# 以前只扫项目目录：list_fonts(cjk=true) 漏默认中文字体、fontcheck 对实际
+# 可用字体报 found:false（工具可见集合 ≠ 真实可用集合）。
+SYSTEM_FONT_DIRS = ['/usr/share/fonts', '/usr/local/share/fonts']
+
 # Typst 的 paper 只认带标准前缀的名字，没有裸的 "b5"（实测 Typst 0.15.1
 # 报 expected "iso-b5" ... "jis-b5"）。而且 B5 本身有两套标准：
 #   jis-b5 = 182x257mm —— 中国印刷常用的 B5，也是 Word 里默认的 B5
@@ -330,6 +336,19 @@ def known_fonts(a):
                         ln = ln.strip()
                         if ln:
                             names.add(ln)
+                # v2.9.5: 显式补扫系统字体集（不带 --font-path 再跑一次）。
+                # 实测 typst 带 --font-path 时也会隐式兜底扫系统目录，但这是
+                # 实现细节，不能依赖——显式合并才是单一真源。缓存 key 含目录
+                # 清单与 typst 路径；系统字体变更随 typst 路径失效可接受。
+                try:
+                    r2 = subprocess.run([typst, "fonts"], capture_output=True, text=True, timeout=60)
+                    if r2.returncode == 0:
+                        for ln in r2.stdout.splitlines():
+                            ln = ln.strip()
+                            if ln:
+                                names.add(ln)
+                except Exception:
+                    pass
                 if names:
                     _font_cache_save(key, sorted(names))
     except Exception:
@@ -1473,7 +1492,12 @@ def _all_faces(a):
     from fontTools.ttLib import TTFont, TTCollection
     out_list = []
     names = set()
-    for d in font_paths(a):
+    # v2.9.5: 并入系统字体目录，与 known_fonts/真实渲染集合对齐。
+    _dirs = list(font_paths(a))
+    for d in SYSTEM_FONT_DIRS:
+        if os.path.isdir(d) and d not in _dirs:
+            _dirs.append(d)
+    for d in _dirs:
         for dp, _dn, fs in os.walk(d):
             for f in sorted(fs):
                 if not f.lower().endswith(('.ttf', '.otf', '.ttc')):
@@ -1482,7 +1506,11 @@ def _all_faces(a):
                 faces = []
                 try:
                     if f.lower().endswith('.ttc'):
-                        faces = list(TTCollection(p, lazy=True).fonts)
+                        # 不能写成 list(TTCollection(...).fonts)：匿名集合对象
+                        # 会被 GC 立即回收，连带关闭共享文件句柄，实测 ttc 只有
+                        # 第一个 face 读得出来，SC/TC/HK 全被静默 except 吞掉。
+                        _coll = TTCollection(p, lazy=True)
+                        faces = list(_coll.fonts)
                     else:
                         faces = [TTFont(p, lazy=True)]
                 except Exception:
@@ -1519,10 +1547,15 @@ def _all_faces(a):
                         cm = {}
                     if cm:
                         out_list.append((fam, set(cm.keys())))
-                    try:
-                        tt.close()
-                    except Exception:
-                        pass
+                    # v2.9.5: ttc 的全部 face 共享同一个文件句柄，逐 face
+                    # close 会把句柄关掉，后面 face 读 name 表全部抛异常、
+                    # fams 为空被 continue 静默跳过——实测只剩第一个 face。
+                    # 只关单字体文件；ttc 交给 GC 回收。
+                    if not f.lower().endswith('.ttc'):
+                        try:
+                            tt.close()
+                        except Exception:
+                            pass
     return out_list, names
 
 
