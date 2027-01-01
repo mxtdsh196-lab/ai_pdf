@@ -841,10 +841,8 @@ def cmd_preview(a):
     pdf, outdir = a['pdf'], a['outdir']
     dpi = int(a.get('dpi') or 110)
     fitz = get_fitz()
-    if not os.path.exists(pdf):
-        err('PDF not found: %s' % pdf)
     os.makedirs(outdir, exist_ok=True)
-    doc = fitz.open(pdf)
+    doc = open_pdf(pdf, 'render_pdf_preview')
     total = doc.page_count
     idxs = parse_pages(a.get('pages'), total)
     if not idxs:
@@ -881,11 +879,13 @@ def cmd_info(a):
         err('PDF not found: %s' % pdf)
     if not _looks_like_pdf(pdf):
         err('Not a PDF file (no PDF header): ' + str(pdf))
+    doc = fitz.open(pdf)
+    # v2.9.6: get_toc 原来写在 doc 打开之前——NameError 被 except 吞掉，
+    # outline 恒为空（实测 5/25 个书签的 PDF 返回 outline_count:0）。
     try:
         _toc = doc.get_toc(simple=True) or []
     except Exception:
         _toc = []
-    doc = fitz.open(pdf)
     r = doc[0].rect
     w, h = r.width, r.height
     wm, hm = round(w /72 *25.4,1), round(h /72 *25.4,1)
@@ -908,7 +908,7 @@ def cmd_merge(a):
         err('input not found: %s' % miss)
     res = fitz.open()
     for p in ins:
-        d = fitz.open(p)
+        d = open_pdf(p, 'merge_pdfs')
         res.insert_pdf(d)
         d.close()
     if os.path.dirname(dest):
@@ -922,10 +922,8 @@ def cmd_merge(a):
 def cmd_split(a):
     pdf, outdir = a['pdf'], a['outdir']
     fitz = get_fitz()
-    if not os.path.exists(pdf):
-        err('PDF not found: %s' % pdf)
     os.makedirs(outdir, exist_ok=True)
-    doc = fitz.open(pdf)
+    doc = open_pdf(pdf, 'split_pdf')
     total = doc.page_count
     base = os.path.splitext(os.path.basename(pdf))[0]
     raw = (a.get('ranges') or '').strip()
@@ -954,9 +952,7 @@ def cmd_split(a):
 def cmd_extract(a):
     src, dest = a['pdf'], a['out']
     fitz = get_fitz()
-    if not os.path.exists(src):
-        err('PDF not found: %s' % src)
-    doc = fitz.open(src)
+    doc = open_pdf(src, 'extract_pdf_pages')
     idxs = parse_pages(a.get('pages'), doc.page_count)
     if not idxs:
         err('no valid pages: %s' % a.get('pages'))
@@ -1172,9 +1168,7 @@ def cmd_rotate(a):
     src, dest = a['pdf'], a['out']
     deg = int(a.get('degrees') or 90)
     fitz = get_fitz()
-    if not os.path.exists(src):
-        err('PDF not found: %s' % src)
-    doc = fitz.open(src)
+    doc = open_pdf(src, 'rotate_pdf_pages')
     idxs = parse_pages(a.get('pages'), doc.page_count)
     if deg % 90 != 0:
         err('degrees 必须是 90 的倍数（0/90/180/270）。'
@@ -1268,12 +1262,24 @@ def cmd_selfcheck(a):
 # ============================================================
 
 def open_pdf(path, tool):
-    """统一开 PDF：加密的先拦下来，提示去 decrypt_pdf，别直接抛 traceback。"""
+    """统一开 PDF：缺失/伪 PDF/加密三种都拦下，给结构化错误。
+    v2.9.6: 以前只拦「缺失+加密」，改名的纯文本或损坏文件会带着 MuPDF
+    噪音走原始 traceback；补文件头魔数检查，全部 PDF 读取入口走这里。"""
     if not path or not os.path.exists(path):
         err('PDF not found: %s' % path)
         return None
+    if not _looks_like_pdf(path):
+        err('Not a PDF file (no PDF header): %s。可能是改名的纯文本或损坏文件；'
+            '图片转 PDF 用 images_to_pdf，docx/html 转 Markdown 用 import_document' % path)
+        return None
     fz = _fitz()
-    d = fz.open(path)
+    try:
+        d = fz.open(path)
+    except Exception as e:
+        # v2.9.6: 有 PDF 头但内容损坏的文件在这里抛原始异常走 traceback；
+        # 捕获后给结构化错误，与其余输入硬化口径一致。
+        err('PDF 打不开（%s）：%s。文件可能损坏或只伪装成 .pdf' % (type(e).__name__, str(e)[:80]))
+        return None
     if d.needs_pass:
         d.close()
         err('这个 PDF 有密码，%s 读不了。先调 decrypt_pdf 解密' % tool)
@@ -1301,6 +1307,8 @@ def cmd_xray(a):
     detail = str(a.get('detail') or 'full').lower()
     if detail not in ('full', 'art', 'brief'):
         detail = 'full'
+    _d0 = open_pdf(src, 'pdf_xray')
+    _d0.close()
     try:
         R = pdfxray.run(src, pages, cols, detail)
     except Exception as e:
@@ -1318,7 +1326,7 @@ def cmd_lint(a):
     max_pages = a.get('max_pages')
 
     fz = _fitz()
-    doc = fz.open(src)
+    doc = open_pdf(src, 'pdf_lint')
     total = doc.page_count
     n = min(total, int(max_pages)) if max_pages else total
     MM = 72.0 / 25.4
@@ -1587,8 +1595,7 @@ def cmd_fontcov(a):
         if not os.path.exists(src):
             err('文件不存在：%s' % src)
         if src.lower().endswith('.pdf'):
-            fz = _fitz()
-            d = fz.open(src)
+            d = open_pdf(src, 'check_font_coverage')
             text = ''.join(d[i].get_text() for i in range(d.page_count))
             d.close()
         else:
@@ -1609,7 +1616,7 @@ def cmd_fontcov(a):
     if not ok:
         sample = sorted(names)[:8]
         err('字体库里没有「%s」。可用的前 8 个：%s。'
-            '注意 Noto Serif/Sans CJK SC 是系统字体，不在项目字体库内'
+            '注意：系统字体（Noto CJK SC 等）已并入字体库，可直接用'
             % (want, ', '.join(sample)))
         return
 
@@ -1637,8 +1644,7 @@ def cmd_matchfont(a):
     src = a.get('md') or a.get('pdf') or a.get('input')
     if not text and src and os.path.exists(src):
         if src.lower().endswith('.pdf'):
-            fz = _fitz()
-            d = fz.open(src)
+            d = open_pdf(src, 'match_font')
             text = ''.join(d[i].get_text() for i in range(d.page_count))
             d.close()
         else:
@@ -1679,14 +1685,12 @@ def _hex2rgb(h):
 def cmd_splitoutline(a):
     """按 PDF 自带书签拆成多个 PDF。"""
     src = a.get('pdf')
-    if not src or not os.path.exists(src):
-        err('PDF not found: %s' % src)
     dest = a.get('output_dir') or os.path.join(os.path.dirname(src), 'split_outline')
     os.makedirs(dest, exist_ok=True)
     level = int(a.get('level', 1))
 
     fz = _fitz()
-    doc = fz.open(src)
+    doc = open_pdf(src, 'split_by_outline')
     toc = doc.get_toc(simple=True) or []
     if not toc:
         doc.close()
@@ -1771,12 +1775,10 @@ def _cjk_font(fz, a):
 def cmd_stamp(a):
     """给 PDF 每页叠加页眉/页脚/页码/水印。"""
     src = a.get('pdf')
-    if not src or not os.path.exists(src):
-        err('PDF not found: %s' % src)
     dst = a.get('out') or (os.path.splitext(src)[0] + '_stamped.pdf')
 
     fz = _fitz()
-    doc = fz.open(src)
+    doc = open_pdf(src, 'stamp_pdf')
     total = doc.page_count
     MM = 72.0 / 25.4
     size = float(a.get('size', 8))
@@ -1953,13 +1955,11 @@ def cmd_decrypt(a):
 def cmd_optimize(a):
     """体积优化：字体子集化 + deflate + 可选 Ghostscript 压图。"""
     src = a.get('pdf')
-    if not src or not os.path.exists(src):
-        err('PDF not found: %s' % src)
     dst = a.get('out') or (os.path.splitext(src)[0] + '_opt.pdf')
     before = os.path.getsize(src)
 
     fz = _fitz()
-    doc = fz.open(src)
+    doc = open_pdf(src, 'optimize_pdf')
     steps = []
     if a.get('subset_fonts', True):
         try:
