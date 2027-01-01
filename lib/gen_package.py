@@ -335,7 +335,7 @@ tools.append({
  ]})
 tools.append({
  'name': 'check_font_exists',
- 'description': {'zh': '检查字体名在字体库里存不存在，写错时给拼写建议。注意 Noto Serif/Sans CJK SC 是系统字体，不在项目库内。',
+ 'description': {'zh': '检查字体名在字体库里存不存在，写错时给拼写建议。系统字体（Noto CJK SC 等）已并入集合。',
   'en': 'Check if a font family exists in the built-in library, with spelling suggestions.'},
  'parameters': [
   {'name': 'font', 'description': {'zh': '字体 family 名', 'en': '字体 family 名'}, 'type': 'string', 'required': True},
@@ -440,7 +440,7 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.9.5',
+ 'version': '2.9.6',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
  'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
@@ -961,7 +961,7 @@ function wrap(fn) {
  ].join(sep));
  } catch (e3) { }
  if (!msg) msg = 'backend error (empty message); see ' + ERRORLOG;
- complete({ success: false, error: msg });
+ complete({ success: false, error: msg, message: msg });
  }
  };
 }
