@@ -440,17 +440,12 @@ tools.append({
 
 meta = {
  'name': 'ai_pdf',
- 'version': '2.9.6',
+ 'version': '2.9.7',
  'display_name': {'zh': 'AI生成 PDF', 'en': 'AI PDF Maker'},
  'description': {
- 'zh': ('写 Markdown出可打印的中文排版 PDF，Typst引擎。'
- '主题、配色、字号、边距、字体全可调，也支持整页自由拼贴；'
- '函数图、化学结构式、流程图用 ::: draw写 Typst，所需包已内置。'
- '自带 lint、xray、预览三种自检。'),
- 'en': 'Markdown in, print-ready Chinese PDF out, powered by Typst. '
- 'Theme, palette, size, margin and font all tunable; full-page free collage supported. '
- 'Math plots, chemical structures and flowcharts via ::: draw, with needed packages bundled. '
- 'Includes lint, xray and preview self-checks.'},
+ 'zh': ('把 Markdown / HTML 转成可打印的中文排版 PDF：27 个工具，'
+ '覆盖生成、自检、拆分合并、压缩加密、批量出稿，也支持学科图形与拼贴版面。'),
+ 'en': 'Markdown/HTML in, print-ready Chinese PDF out (Typst engine, 27 tools): ' 'generate, self-check, split/merge, compress/encrypt, batch output; subject figures and collage supported.'},
  'enabledByDefault': True,
  'category': 'File',
  'author': ['Operit'],
