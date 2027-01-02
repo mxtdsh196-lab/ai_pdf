@@ -1,26 +1,14 @@
-# 2.9.6 相对 2.9.5 的变更
-> 体积 3295190 字节，sha256 f846bd3f13ef9c255d18e3c863f5aca03f59974b63e541c039ebfcfb25759af9
+# 2.9.7 相对 2.9.6 的变更
+> 体积 3294717 字节，sha256 7fb151a3d65f0ae17371db50e5738fc559986538dc9dd7005e06dbda298a18cc
 
-## 一、修 pdf_info 书签（outline）恒为空（P1）
-- 根因：`cmd_info` 里 `doc.get_toc()` 写在 `doc = fitz.open(pdf)` 之前，NameError 被空 except 吞掉，outline 恒为空数组。
-- 实测：5 个书签的演示 PDF 返回 outline_count:0 → 修复后 5 条完整书签（level/title/page）；25 书签文档同步恢复。
+## 一、元数据与市场审核对齐（无功能改动）
+- 包内 `description.zh` 统一为一句用途说明，与市场简介字段一致：“把 Markdown / HTML 转成可打印的中文排版 PDF：27 个工具，覆盖生成、自检、拆分合并、压缩加密、批量出稿，也支持学科图形与拼贴版面。”
+- 市场发布文档补齐三个字段：简介（一句话）、版本号（与包内 metadata.version 一致：2.9.7）、本版变更说明。
+- 旧简介里的过时数字修正：24 个工具→27、7 个版式→11、6 套配色→7、31 类组件→44 类（90 个名字/别名）。
 
-## 二、统一 PDF 读取入口的输入硬化（P1）
-- 根因：`open_pdf()` 只拦「缺失 + 加密」；改名纯文本、损坏文件走 `fitz.open` 抛原始 traceback（错误信息里混 MuPDF 噪音），部分路径还会产生垃圾输出文件。
-- 修复：`open_pdf()` 补文件头魔数检查与打开异常捕获；merge/split/extract/rotate/stamp/split_by_outline/optimize/pdf_lint/pdf_xray/fontcov/matchfont/render_pdf_preview 全部收口走它。encrypt/decrypt/info 本就自检，不动。
-- 实测（12 条错误路径全部结构化报错，0 个垃圾文件产生）：
-  - 缺失 → `PDF not found: ...`
-  - 伪 PDF（改名的纯文本）→ `Not a PDF file (no PDF header): ...`（带 images_to_pdf / import_document 指路）
-  - 加密输入 merge/extract/split/rotate/stamp/splitoutline/optimize/lint → `这个 PDF 有密码，xxx 读不了。先调 decrypt_pdf 解密`
-  - 有 PDF 头但损坏 → `PDF 打不开（FileDataError）：...`
-- 正常路径回归：merge/extract/rotate/stamp 结果与修复前一致。
+## 二、市场审核被拒原因（metadata-incomplete）
+- 线上市场条目仍停在 v2.8.1，简介是一整段堆叠旧话术且没有变更说明。
+- 本次同时更新：简介写清用途、版本号由 2.9.6 升 2.9.7 与包内声明一致、补本版变更说明。
 
-## 三、过时提示修正（P2）
-- `check_font_exists` / `fontcov` 的「Noto CJK SC 是系统字体，不在项目库内」提示是 v2.9.5 之前的旧口径——v2.9.5 已把系统字体并入集合（实测 fontcheck found:true、cjk 41 个）。两处提示与 METADATA 描述同步改为「系统字体已并入集合」。
-- JS `wrap()` 的 catch 路径信封补 `message` 双键，与 `_envelope()` 数据失败路径一致（宿主两种渲染约定都覆盖）。
-
-## 四、验收
-- 宿主端到端：pdf_info（outline 恢复）、merge_pdfs（伪 PDF / 加密输入）、pdf_lint（损坏文件）、stamp_pdf（中文水印 rendered:true）全部按预期。
-- make_pdf 冒烟 100 A，render_pdf_preview 渲染正常，行内公式/代码间距（2.9.4 修复）未回退。
-- 既有样本 gap_check 100 A、r3 反向对照（行首「，」仍报 KINSOKU_HEAD）不劣化。
-
+## 三、测试
+- 宿主 `pdf_info` 正常（outline 1 条）；`make_pdf` 冒烟 100 A、layout clean。
